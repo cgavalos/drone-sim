@@ -1,5 +1,13 @@
-all: compile
+.PHONY: clean all
+
+all: build
 	./sim
 
-compile: sim
-	clang++ -O0 -Wall -Wextra -Wpedantic sim.cpp -o sim
+build: sim
+	clang++ -O0 -Wall -Wextra -Wpedantic -Werror sim.cpp -o sim
+
+clean:
+	rm sim
+
+csv: build
+	./sim > lorenz.csv

@@ -1,0 +1,10 @@
+name: drone-sim
+channels:
+  - conda-forge
+  - defaults
+dependencies:
+  - python
+  - pip
+  - pip:
+      - numpy
+      - matplotlib
