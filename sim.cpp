@@ -119,13 +119,15 @@ struct q {
         T r = omega.z;
 
         return {
-            (-p * q1 - q * q2 - r * q3) / two,
-            (p * q0 + r * q2 - q * q3) / two,
-            (q * q0 - r * q1 + p * q3) / two,
-            (r * q0 + q * q1 - p * q2) / two,
+            (0      - p * q1 - q * q2 - r * q3) / two,
+            (p * q0 + 0      + r * q2 - q * q3) / two,
+            (q * q0 - r * q1 + 0      + p * q3) / two,
+            (r * q0 + q * q1 - p * q2 + 0) / two,
         };
     }
 
+    // If this is your attitude quaternion, this converts a vector 
+    // expressed in body coordinates to one in inertial coordinates.
     m3<T> rotation_matrix() const {
         // Darn you Zipfel!
         // return m3<T>{
@@ -419,7 +421,7 @@ struct tennis_deriv<T> compute_tennis_deriv(T t0, tennis_state<T> state) {
 }
 
 void demonstrate_tennis(void) {
-    auto t_end = 10.0;
+    auto t_end = 100.0;
     auto h = 1e-3;
 
     m3<double> I = {
@@ -437,21 +439,24 @@ void demonstrate_tennis(void) {
         }
     };
 
-    std::cout << "t,rx,ry,rz,ox,oy,oz,q_norm" << std::endl;
+    std::cout << "t,rx,ry,rz,ox,oy,oz,omega_norm" << std::endl;
 
     while (state.t < t_end) {
-        auto from_body = state.y.attitude.rotation_matrix().transpose();
-        v3<double> r = {from_body.m01, from_body.m11, from_body.m21};
+        auto b2i = state.y.attitude.rotation_matrix();
+        v3<double> r = {b2i.m01, b2i.m11, b2i.m21};
         // auto r = from_body * v3<double>{0, 1, 0};
-        std::cout << "norm?: " << r.norm() << std::endl;
-        std::cout << "norm diff?: " << abs(r.norm() - 1) << std::endl;
+        // std::cout << "norm?: " << r.norm() << std::endl;
+        // std::cout << "norm diff?: " << abs(r.norm() - 1) << std::endl;
+        // auto q = state.y.attitude;
+        // std::cout << q.q0 << "," << q.q1 << "," << q.q2 << "," << q.q3 << std::endl;
+        // std::cout << "q norm: " << q.norm() << std::endl;
         assert(abs(state.y.attitude.norm() - 1) < 1e-6);
         assert(abs(r.norm() - 1) < 1e-4);
-        auto o = state.y.omega;
+        auto o = b2i * state.y.omega;
         std::cout << state.t << "," << 
             r.x << "," << r.y << "," << r.z << "," <<
-            o.x << "," << o.x << "," << o.x << "," <<
-            state.y.attitude.norm() << std::endl;
+            o.x << "," << o.y << "," << o.z << "," << 
+            state.y.omega.norm() << std::endl;
         state = rk4_step(
             compute_tennis_deriv<double>,
             state.t,
@@ -560,7 +565,7 @@ void test(void) {
     axis = axis.normalized();
     auto random_q = q<double>::rotation(axis, 1.234);
 
-    std::cout << random_q.rotation_matrix().det() << std::endl;
+    // std::cout << random_q.rotation_matrix().det() << std::endl;
     assert(abs(random_q.rotation_matrix().det() - 1) < 1e-6);
 
     assert(m2.det() == 520);
@@ -570,6 +575,6 @@ void test(void) {
     v3<double> z = {0, 0, 1};
 
     auto rot = q<double>::rotation(z, M_PI_2).rotation_matrix() * x;
-    std::cout << rot.x << " " << rot.y << " " << rot.z << std::endl;
+    // std::cout << rot.x << " " << rot.y << " " << rot.z << std::endl;
     assert(close(rot, y));
 }

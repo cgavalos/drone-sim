@@ -2,24 +2,65 @@ import csv
 import numpy as np
 import matplotlib.pyplot as plt
 
-rows = []
 
-with open('lorenz.csv', newline='') as fp:
-    reader = csv.reader(fp)
-    first = True
+def show_lorenz():
+    rows = []
 
-    for row in reader:
-        if first:
-            first = False
-            continue
+    with open('lorenz.csv', newline='') as fp:
+        reader = csv.reader(fp)
+        first = True
 
-        rows.append(list(map(float, row)))
+        for row in reader:
+            if first:
+                first = False
+                continue
 
-rows = np.array(rows).reshape(-1, 7)
+            rows.append(list(map(float, row)))
 
-print(rows)
+    rows = np.array(rows).reshape(-1, 7)
 
-ax = plt.figure().add_subplot(projection='3d')
+    print(rows)
 
-ax.plot(rows[:, 1], rows[:, 2], rows[:, 3])
-plt.show()
+    ax = plt.figure().add_subplot(projection='3d')
+
+    ax.plot(rows[:, 1], rows[:, 2], rows[:, 3])
+
+
+def show_tennis():
+    rows = []
+
+    with open('tennis.csv', newline='') as fp:
+        reader = csv.reader(fp)
+        first = True
+
+        for row in reader:
+            if first:
+                first = False
+                continue
+
+            rows.append(list(map(float, row)))
+
+    rows = np.array(rows).reshape(-1, 8)
+
+    print(rows)
+
+    ax = plt.figure().add_subplot(projection='3d')
+
+    ax.plot(rows[:, 1], rows[:, 2], rows[:, 3])
+    ax.set_xlim([-1, 1])
+    ax.set_ylim([-1, 1])
+    ax.set_zlim([-1, 1])
+    ax.set_aspect('equal', adjustable='box')
+
+    ax.plot(rows[:, 4], rows[:, 5], rows[:, 6])
+
+
+def main():
+    show_lorenz()
+    show_tennis()
+
+    plt.show()
+
+
+if __name__ == '__main__':
+    main()

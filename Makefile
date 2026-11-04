@@ -10,4 +10,4 @@ clean:
 	rm sim
 
 csv: build
-	./sim > lorenz.csv
+	./sim > tennis.csv
