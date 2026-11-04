@@ -88,7 +88,7 @@ struct q {
     }
 
     T norm() const {
-        return sqrt(q0*q0 + q1*q2 + q2*q2 + q3*q3);
+        return sqrt(q0*q0 + q1*q1 + q2*q2 + q3*q3);
     }
 
     bool operator==(q<T> o) const {
