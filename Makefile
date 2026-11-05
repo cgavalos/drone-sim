@@ -1,5 +1,7 @@
 .PHONY: clean all csv test format
 
+SRC_FILES=$(wildcard src/*.c)
+INCLUDE_FILES=$(wildcard include/*.h)
 FLAGS=-O0 -g -Wall -Wextra -Wpedantic -Werror -Iinclude
 CXX=clang++
 
@@ -13,9 +15,10 @@ build/demo:
 	mkdir -p build
 	$(CXX) $(FLAGS) src/demo.cpp -o build/demo
 
-build/sim:
+build/sim: $(SRC_FILES) $(INCLUDE_FILES)
 	mkdir -p build
-	$(CXX) $(FLAGS) src/sim.cpp -o build/sim
+	$(CXX) $(FLAGS) src/sim.cpp -o build/_sim
+	@mv build/_sim build/sim
 
 clean:
 	rm -r build
