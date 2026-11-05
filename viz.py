@@ -54,10 +54,37 @@ def show_tennis():
 
     ax.plot(rows[:, 4], rows[:, 5], rows[:, 6])
 
+def show_top():
+    rows = []
+    
+    with open('top.csv', newline='') as fp:
+        reader = csv.reader(fp)
+        first = True
+
+        for row in reader:
+            if first:
+                first = False
+                continue
+
+            rows.append(list(map(float, row)))
+
+    rows = np.array(rows).reshape(-1, 4)
+
+    print(rows)
+
+    ax = plt.figure().add_subplot(projection='3d')
+
+    ax.plot(rows[:, 1], rows[:, 2], rows[:, 3])
+    ax.set_xlim([-1, 1])
+    ax.set_ylim([-1, 1])
+    ax.set_zlim([-1, 1])
+    ax.set_aspect('equal', adjustable='box')
+
 
 def main():
     show_lorenz()
     show_tennis()
+    show_top()
 
     plt.show()
 

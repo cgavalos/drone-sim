@@ -172,6 +172,14 @@ template <class T>
 struct m3 {
     T m00, m01, m02, m10, m11, m12, m20, m21, m22;
 
+    static m3<T> diag(v3<T> v) {
+        return {
+            v.x, 0, 0,
+            0, v.y, 0,
+            0, 0, v.z
+        };
+    }
+
     T det() const {
         return m00 * m2<T>{m11, m12, m21, m22}.det() - 
             m01 * m2<T>{m10, m12, m20, m22}.det() + 
@@ -183,6 +191,14 @@ struct m3 {
             m00 / f, m01 / f, m02 / f,
             m10 / f, m11 / f, m12 / f,
             m20 / f, m21 / f, m22 / f
+        };
+    }
+
+    m3<T> operator*(T f) const {
+        return {
+            m00 * f, m01 * f, m02 * f, 
+            m10 * f, m11 * f, m12 * f, 
+            m20 * f, m21 * f, m22 * f
         };
     }
 
@@ -199,6 +215,14 @@ struct m3 {
             m00 * o.m00 + m01 * o.m10 + m02 * o.m20, /**/ m00 * o.m01 + m01 * o.m11 + m02 * o.m21, /**/ m00 * o.m02 + m01 * o.m12 + m02 * o.m22, 
             m10 * o.m00 + m11 * o.m10 + m12 * o.m20, /**/ m10 * o.m01 + m11 * o.m11 + m12 * o.m21, /**/ m10 * o.m02 + m11 * o.m12 + m12 * o.m22, 
             m20 * o.m00 + m21 * o.m10 + m22 * o.m20, /**/ m20 * o.m01 + m21 * o.m11 + m22 * o.m21, /**/ m20 * o.m02 + m21 * o.m12 + m22 * o.m22
+        };
+    }
+
+    m3<T> operator+(m3<T> o) const {
+        return {
+            m00 + o.m00, m01 + o.m01, m02 + o.m02,
+            m10 + o.m10, m11 + o.m11, m12 + o.m12,
+            m20 + o.m20, m21 + o.m21, m22 + o.m22
         };
     }
 
@@ -466,6 +490,98 @@ void demonstrate_tennis(void) {
     }
 }
 
+template <class T>
+struct spinning_top_deriv;
+
+template <class T>
+struct spinning_top_state {
+    q<T> attitude;
+    v3<T> omega;
+    T m;
+    T r;
+    T h;
+
+    spinning_top_state<T> operator+(spinning_top_deriv<T> d) {
+        return {
+            (attitude + attitude.deriv(d.omega)).normalized(),
+            omega + d.alpha,
+            m,
+            r,
+            h
+        };
+    }
+};
+
+template <class T>
+struct spinning_top_deriv {
+    v3<T> omega;
+    v3<T> alpha;
+
+    spinning_top_deriv<T> operator*(T f) {
+        return {
+            omega * f,
+            alpha * f
+        };
+    }
+
+    spinning_top_deriv<T> operator+(spinning_top_deriv<T> f) {
+        return {
+            omega + f.omega,
+            alpha + f.alpha
+        };
+    }
+};
+
+template <class T>
+spinning_top_deriv<T> compute_spinning_top_deriv(T t, spinning_top_state<T> state) {
+    (void)t;
+    auto R = state.attitude.rotation_matrix();
+    auto m = state.m;
+    auto r = state.r;
+    auto h = state.h;
+    auto om = state.omega;
+
+    auto sBR = v3<T>{0, 0, h};
+    auto Ib = m3<T>::diag(v3<T>{0.5, 0.5, 1} * m * r * r);
+    auto I = Ib + sBR.cross().transpose() * sBR.cross() * m;
+    auto g = 9.81;
+    auto mom = sBR.cross() * (R.transpose() * v3<T>{0, 0, -m * g});
+
+    return {
+        om,
+        I.inverse() * (mom - om.cross() * I * om)
+    };
+}
+
+void demonstrate_spinning_top() {
+    auto foot = 0.3048;
+    auto inch = foot / 12;
+    auto deg = M_PI / 180;
+    auto rpm = 60 / 2 / M_PI;
+    rk4_result<double, spinning_top_state<double>> state = {
+        0.0, 
+        {
+            q<double>::rotation(v3<double>{0, 1, 0}, 5 * deg),
+            v3<double>{0, 0, 60 * rpm},
+            0.02,
+            0.5 * inch,
+            0.33 * inch
+        }
+    };
+    
+    auto t_end = 60.0;
+    auto h = 1e-3;
+
+    std::cout << "t,x,y,z" << std::endl;
+
+    while (state.t < t_end) {
+        auto r = state.y.attitude.rotation_matrix() * v3<double>{0, 0, 1};
+        std::cout << state.t << "," << r.x << "," << r.y << "," << r.z << std::endl;
+
+        state = rk4_step(compute_spinning_top_deriv<double>, state.t, state.y, h);
+    }
+}
+
 void test(void);
 
 int main(void) {
@@ -473,7 +589,8 @@ int main(void) {
     
     // demonstrate_exp();
     // demonstrate_lorenz();
-    demonstrate_tennis();
+    // demonstrate_tennis();
+    demonstrate_spinning_top();
 
     return 0;
 }

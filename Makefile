@@ -10,4 +10,5 @@ clean:
 	rm sim
 
 csv: build
-	./sim > tennis.csv
+	./sim > top.csv
+	/opt/miniconda3/envs/drone-sim/bin/python viz.py
