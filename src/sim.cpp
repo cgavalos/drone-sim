@@ -10,6 +10,9 @@
 
 #include "rk4.hpp"
 
+std::vector<Eigen::Vector3f> make_foil(int divisor);
+std::vector<Eigen::Vector3f> make_cylinder(int n_panels);
+
 Eigen::Quaternionf quaternion_derivative(
 	Eigen::Quaternionf quat, Eigen::Vector3f omega)
 {
@@ -108,6 +111,8 @@ struct app_state {
 	SDL_Window *window;
 	SDL_Renderer *renderer;
 	Uint64 start_ticks;
+	std::vector<Eigen::Vector3f> cylinder, foil;
+	std::vector<SDL_FPoint> cylinder_transformed, foil_transformed;
 };
 
 // This will be called once before anything else. argc/argv work
@@ -145,6 +150,9 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 	SDL_SetWindowMouseGrab(state.window, false);
 
 	state.start_ticks = SDL_GetTicks();
+
+	state.foil = make_foil(8);
+	state.cylinder = make_cylinder(10);
 
 	app_state *out = new app_state;
 	*out = state;
@@ -188,12 +196,12 @@ std::vector<Eigen::Vector3f> make_cylinder(int n_panels)
 		Eigen::Vector3f c(b.x(), b.y(), -b.z());
 		Eigen::Vector3f d(a.x(), a.y(), -a.z());
 
-		ret.push_back(a);
-		ret.push_back(b);
-		ret.push_back(c);
-		ret.push_back(d);
-		ret.push_back(a);
-		ret.push_back(b);
+		ret.push_back(a * 0.5f);
+		ret.push_back(b * 0.5f);
+		ret.push_back(c * 0.5f);
+		ret.push_back(d * 0.5f);
+		ret.push_back(a * 0.5f);
+		ret.push_back(b * 0.5f);
 	}
 
 	return ret;
@@ -351,9 +359,9 @@ std::vector<Eigen::Vector3f> make_foil(int divisor)
 		int end = min(i + divisor, n_points - 1);
 
 		Eigen::Vector3f a(
-			naca_0012[start * 2], naca_0012[start * 2 + 1], 1);
+			naca_0012[start * 2], naca_0012[start * 2 + 1], 0.5);
 		Eigen::Vector3f b(
-			naca_0012[end * 2], naca_0012[end * 2 + 1], 1);
+			naca_0012[end * 2], naca_0012[end * 2 + 1], 0.5);
 		Eigen::Vector3f c(b.x(), b.y(), -b.z());
 		Eigen::Vector3f d(a.x(), a.y(), -a.z());
 
@@ -370,9 +378,9 @@ std::vector<Eigen::Vector3f> make_foil(int divisor)
 		int end = min(i + divisor, n_points - 1);
 
 		Eigen::Vector3f a(
-			naca_0012[start * 2], -naca_0012[start * 2 + 1], 1);
+			naca_0012[start * 2], -naca_0012[start * 2 + 1], 0.5);
 		Eigen::Vector3f b(
-			naca_0012[end * 2], -naca_0012[end * 2 + 1], 1);
+			naca_0012[end * 2], -naca_0012[end * 2 + 1], 0.5);
 		Eigen::Vector3f c(b.x(), b.y(), -b.z());
 		Eigen::Vector3f d(a.x(), a.y(), -a.z());
 
@@ -387,20 +395,58 @@ std::vector<Eigen::Vector3f> make_foil(int divisor)
 	return ret;
 }
 
+// Makes unit cube
+std::vector<Eigen::Vector3f> make_cube()
+{
+	Eigen::Vector3f p1{ 1, -1, -1 }, p2{ 1, 1, -1 }, p3{ -1, 1, -1 },
+		p4{ -1, -1, -1 }, p5{ 1, -1, 1 }, p6{ 1, 1, 1 }, p7{ -1, 1, 1 },
+		p8{ -1, -1, 1 };
+
+	std::vector<Eigen::Vector3f> cube_points{ p1, p2, p3, p4, p1, p4, p8,
+		p5, p1, p5, p6, p2, p6, p7, p3, p7, p8 };
+
+	for (auto &p : cube_points) {
+		p *= 0.5f;
+	}
+	return cube_points;
+}
+
+// Eigen::Transform<float, 3, Eigen::Isometry> look_at(
+// 	Eigen::Vector3f at, Eigen::Vector3f from, Eigen::Vector3f up)
+// {
+
+// }
+
+struct color {
+	Uint8 r, g, b, a;
+};
+
+void draw_lines(SDL_Renderer *renderer,
+	std::vector<Eigen::Vector3f> const &original_line_points,
+	std::vector<SDL_FPoint> &transformed_line_points,
+	Eigen::Matrix4f transform, color c)
+{
+	transformed_line_points.clear();
+	transformed_line_points.reserve(original_line_points.size());
+
+	for (auto p : original_line_points) {
+		auto p2 = Eigen::Vector4f(p.x(), p.y(), p.z(), 1);
+		Eigen::Vector4f transformed = transform * p2;
+		transformed /= transformed.w();
+		transformed_line_points.push_back(
+			{ transformed.x(), transformed.y() });
+	}
+
+	SDL_SetRenderDrawColor(renderer, c.r, c.g, c.b, c.a);
+	SDL_RenderLines(renderer, transformed_line_points.data(),
+		transformed_line_points.size());
+}
+
 // This is called over and over, possibly at the refresh rate of
 // the display or some other metric that the platform dictates.
 SDL_AppResult SDL_AppIterate(void *appstate)
 {
 	app_state *as = static_cast<app_state *>(appstate);
-
-	Eigen::Vector3f p1{ 1, -1, -1 }, p2{ 1, 1, -1 }, p3{ -1, 1, -1 },
-		p4{ -1, -1, -1 }, p5{ 1, -1, 1 }, p6{ 1, 1, 1 }, p7{ -1, 1, 1 },
-		p8{ -1, -1, 1 };
-
-	// std::vector<Eigen::Vector3f> cube_points{ p1, p2, p3, p4, p1, p4, p8,
-	// 	p5, p1, p5, p6, p2, p6, p7, p3, p7, p8 };
-	// auto cube_points = make_cylinder(10);
-	auto cube_points = make_foil(8);
 
 	Eigen::Vector3f camera_position;
 	camera_position << 0, -3, 0;
@@ -410,8 +456,6 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 	SDL_GetWindowSize(as->window, &w, &h);
 
 	float t = (SDL_GetTicks() - as->start_ticks) / 1000.0;
-	float omega = 0.5;
-	float angle = omega * t;
 
 	auto camera_attitude = Eigen::AngleAxisf(0, Eigen::Vector3f::UnitZ());
 
@@ -434,41 +478,39 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 	flip_mat << 1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1;
 	flip = flip_mat;
 
-	Eigen::Transform<float, 3, Eigen::Isometry> cube_rotation(
-		Eigen::AngleAxisf(
-			angle, Eigen::Vector3f(1, 2, 3).normalized()));
-
 	auto world_to_screen =
 		to_screen * projection * flip * attitude * translation;
 
-	std::vector<SDL_FPoint> points;
-
-	// Draw cube
-	for (auto p : cube_points) {
-		auto p2 = Eigen::Vector4f(p.x(), p.y(), p.z(), 1);
-		Eigen::Vector4f transformed =
-			(world_to_screen * cube_rotation).matrix() * p2;
-		transformed /= transformed.w();
-		// print(transformed);
-		points.push_back({ transformed.x(), transformed.y() });
-	}
-
-	// std::cout << points.size() << std::endl;
-
-	// points.clear();
-	// points.push_back({0, 0});
-	// points.push_back({293.336,259.998});
-	// points.push_back({280.004,210.003});
-	// points.push_back({(float)w, (float)h});
-
-	// p(projection * Eigen::Vector4f(1, 0, -1, 1));
-	// p(projection * Eigen::Vector4f(1, 0, -5, 1));
-	// p(projection * Eigen::Vector4f(1, 0, -25, 1));
-
 	SDL_SetRenderDrawColor(as->renderer, 0, 0, 0, 0);
 	SDL_RenderClear(as->renderer);
-	SDL_SetRenderDrawColor(as->renderer, 167, 255, 178, 255);
-	SDL_RenderLines(as->renderer, points.data(), points.size());
+
+	color tank_green{ 167, 255, 178, 255 };
+
+	// Draw foil
+	float omega = 0.5;
+	float angle = omega * t;
+	Eigen::Transform<float, 3, Eigen::Isometry> cube_rotation(
+		Eigen::Translation3f(Eigen::Vector3f(-1, 0, 0)) *
+		Eigen::AngleAxisf(
+			angle, Eigen::Vector3f(1, 2, 3).normalized()) *
+		Eigen::Translation3f(Eigen::Vector3f(-0.5, 0, 0)));
+
+	auto foil_transform = (world_to_screen * cube_rotation).matrix();
+	draw_lines(as->renderer, as->foil, as->foil_transformed, foil_transform,
+		tank_green);
+
+	// Draw cylinder
+	float cylinder_omega = -0.25;
+	float cylinder_angle = cylinder_omega * t;
+	Eigen::Transform<float, 3, Eigen::Isometry> cylinder_rotation(
+		Eigen::Translation3f(Eigen::Vector3f(1, 0, 0)) *
+		Eigen::AngleAxisf(
+			cylinder_angle, Eigen::Vector3f(6, 5, 4).normalized()));
+	auto cylinder_transform =
+		(world_to_screen * cylinder_rotation).matrix();
+	draw_lines(as->renderer, as->cylinder, as->cylinder_transformed,
+		cylinder_transform, tank_green);
+
 	SDL_RenderPresent(as->renderer);
 
 	return SDL_APP_CONTINUE;
