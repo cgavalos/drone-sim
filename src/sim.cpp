@@ -418,7 +418,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 	Eigen::Transform<float, 3, Eigen::Affine> translation(
 		Eigen::Translation3f(-camera_position));
 
-	auto aspect_ratio = (float)w / (float)h;
+	auto aspect_ratio = static_cast<float>(w) / static_cast<float>(h);
 
 	Eigen::Transform<float, 3, Eigen::Projective> projection = perspective(
 		0.01, 100, -1, 1, 1 / aspect_ratio, -1 / aspect_ratio);
