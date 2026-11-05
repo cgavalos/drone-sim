@@ -1,14 +1,33 @@
-.PHONY: clean all
+.PHONY: clean all csv test
 
-all: build
-	./sim
+FLAGS=-O0 -g -Wall -Wextra -Wpedantic -Werror -Iinclude
+CXX=clang++
 
-build: sim
-	clang++ -O0 -Wall -Wextra -Wpedantic -Werror sim.cpp -o sim
+all: build/test build/sim
+	./build/sim
+
+demo: build/demo
+	./build/demo
+
+build/demo:
+	mkdir -p build
+	$(CXX) $(FLAGS) src/demo.cpp -o build/demo
+
+build/sim:
+	mkdir -p build
+	$(CXX) $(FLAGS) src/sim.cpp -o build/sim
 
 clean:
-	rm sim
+	rm -r build
 
-csv: build
-	./sim > top.csv
+csv: build/demo
+	./build/demo > util/top.csv
+	cd util
 	/opt/miniconda3/envs/drone-sim/bin/python viz.py
+
+test: build/test
+	./build/test
+
+build/test:
+	mkdir -p build
+	$(CXX) $(FLAGS) src/test.cpp -o build/test
