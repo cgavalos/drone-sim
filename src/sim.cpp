@@ -158,16 +158,18 @@ Eigen::Transform<float, 3, Eigen::Projective> perspective(
 {
 	Eigen::Matrix4f mat;
 	mat << 2 * n / (r - l), 0, (r + l) / (r - l), 0, //
-	      0, 2 * n / (t - b), (t + b) / (t - b), 0, // 
-		  0, 0, -(f + n) / (f - n), -2 * f * n / (f - n), //
-		  0, 0, -1, 0;
+		0, 2 * n / (t - b), (t + b) / (t - b), 0, //
+		0, 0, -(f + n) / (f - n), -2 * f * n / (f - n), //
+		0, 0, -1, 0;
 	Eigen::Transform<float, 3, Eigen::Projective> ret(mat.transpose());
 	return ret;
 }
 
-void print(Eigen::Vector4f v) {
+void print(Eigen::Vector4f v)
+{
 	v = v / v.w();
-	std::cout << v.x() << "," << v.y() << "," << v.z() << "," << v.w() << std::endl;
+	std::cout << v.x() << "," << v.y() << "," << v.z() << "," << v.w()
+		  << std::endl;
 }
 
 // This is called over and over, possibly at the refresh rate of
@@ -180,8 +182,8 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 		p4{ -1, -1, -1 }, p5{ 1, -1, 1 }, p6{ 1, 1, 1 }, p7{ -1, 1, 1 },
 		p8{ -1, -1, 1 };
 
-	std::vector<Eigen::Vector3f> cube_points{ p1, p2, p3, p4, p1, p4, p8, p5, p1,
-		p5, p6, p2, p6, p7, p3, p7, p8 };
+	std::vector<Eigen::Vector3f> cube_points{ p1, p2, p3, p4, p1, p4, p8,
+		p5, p1, p5, p6, p2, p6, p7, p3, p7, p8 };
 
 	Eigen::Vector3f camera_position;
 	camera_position << 0, -5, 0;
@@ -201,36 +203,34 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
 	auto aspect_ratio = (float)w / (float)h;
 
-	Eigen::Transform<float, 3, Eigen::Projective> projection = 
-		perspective(0.01, 100, -1, 1, 1/aspect_ratio, -1/aspect_ratio);
+	Eigen::Transform<float, 3, Eigen::Projective> projection = perspective(
+		0.01, 100, -1, 1, 1 / aspect_ratio, -1 / aspect_ratio);
 
 	Eigen::Transform<float, 3, Eigen::Isometry> attitude(camera_attitude);
 
 	Eigen::Transform<float, 3, Eigen::Affine> to_screen(
-		Eigen::Translation3f(Eigen::Vector3f(w/2, h/2, 0)) * 
-		Eigen::Scaling(Eigen::Vector3f(w/2, -h/2, 1))
-	);
+		Eigen::Translation3f(Eigen::Vector3f(w / 2, h / 2, 0)) *
+		Eigen::Scaling(Eigen::Vector3f(w / 2, -h / 2, 1)));
 
 	Eigen::Transform<float, 3, Eigen::Isometry> flip;
 	Eigen::Matrix4f flip_mat;
-	flip_mat << 1, 0, 0, 0,
-				0, 0, 1, 0,
-				0, -1, 0, 0,
-				0, 0, 0, 1;
+	flip_mat << 1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1;
 	flip = flip_mat;
 
 	Eigen::Transform<float, 3, Eigen::Isometry> cube_rotation(
-		Eigen::AngleAxisf(angle, Eigen::Vector3f(1, 2, 3).normalized()));
+		Eigen::AngleAxisf(
+			angle, Eigen::Vector3f(1, 2, 3).normalized()));
 
-	auto world_to_screen = to_screen * projection * flip * attitude * 
-		translation;
+	auto world_to_screen =
+		to_screen * projection * flip * attitude * translation;
 
 	std::vector<SDL_FPoint> points;
 
 	// Draw cube
 	for (auto p : cube_points) {
 		auto p2 = Eigen::Vector4f(p.x(), p.y(), p.z(), 1);
-		Eigen::Vector4f transformed = (world_to_screen * cube_rotation).matrix() * p2;
+		Eigen::Vector4f transformed =
+			(world_to_screen * cube_rotation).matrix() * p2;
 		transformed /= transformed.w();
 		// print(transformed);
 		points.push_back({ transformed.x(), transformed.y() });
