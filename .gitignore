@@ -2,3 +2,4 @@ sim
 .vscode/
 build/
 .DS_Store
+sdl/
