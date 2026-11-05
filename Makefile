@@ -1,4 +1,4 @@
-.PHONY: clean all csv test
+.PHONY: clean all csv test format
 
 FLAGS=-O0 -g -Wall -Wextra -Wpedantic -Werror -Iinclude
 CXX=clang++
@@ -31,3 +31,6 @@ test: build/test
 build/test:
 	mkdir -p build
 	$(CXX) $(FLAGS) src/test.cpp -o build/test
+
+format:
+	clang-format -i src/* include/*
