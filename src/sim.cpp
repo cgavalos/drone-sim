@@ -47,6 +47,54 @@ struct sim_deriv {
 	sim_deriv operator*(float f);
 };
 
+struct craft_layout {
+	float length_hull;
+	float diameter_hull;
+
+	float chord_rudder;
+	float chord_daggerboard;
+	float chord_sail;
+
+	float span_rudder;
+	float span_daggerboard;
+	float span_sail;
+
+	float rear_hull_distance_root_rudder;
+	float rear_hull_distance_root_daggerboard;
+	float rear_hull_distance_root_sail;
+
+	float radial_distance_rudder;
+	float radial_distance_daggerboard;
+	float radial_distance_sail;
+};
+
+craft_layout standard_layout()
+{
+	auto foot = 0.3048;
+	auto inch = foot / 12;
+
+	craft_layout layout;
+	layout.chord_sail = 9 * inch;
+	layout.span_sail = 4 * foot;
+	layout.radial_distance_sail = 3 * inch;
+
+	layout.chord_rudder = 3 * inch;
+	layout.span_rudder = 1.25 * foot;
+	layout.radial_distance_rudder = 3 * inch;
+
+	layout.chord_daggerboard = 6 * inch;
+	layout.span_daggerboard = 2.5 * foot;
+	layout.radial_distance_daggerboard = 3 * inch;
+
+	layout.length_hull = 3 * foot;
+	layout.diameter_hull = 4 * inch;
+
+	layout.rear_hull_distance_root_rudder = 3 * inch;
+	layout.rear_hull_distance_root_sail = 1.5 * foot;
+	layout.rear_hull_distance_root_daggerboard = 1.5 * foot;
+	return layout;
+}
+
 struct sim_state {
 	Eigen::Vector3f position;
 	Eigen::Vector3f velocity;
@@ -56,6 +104,8 @@ struct sim_state {
 	float rudder_angle;
 	float daggerboard_angle;
 	float sail_angle;
+
+	craft_layout layout;
 
 	sim_state operator+(sim_deriv deriv);
 };
@@ -71,7 +121,7 @@ sim_state sim_state::operator+(sim_deriv deriv)
 		angular_velocity + deriv.angular_acceleration,
 		rudder_angle + deriv.rudder_angular_velocity,
 		daggerboard_angle + deriv.daggerboard_angular_velocity,
-		sail_angle + deriv.sail_angular_velocity };
+		sail_angle + deriv.sail_angular_velocity, standard_layout() };
 }
 
 sim_deriv sim_deriv::operator+(sim_deriv o)
@@ -442,6 +492,74 @@ void draw_lines(SDL_Renderer *renderer,
 		transformed_line_points.size());
 }
 
+void draw_craft(SDL_Renderer *renderer,
+	std::vector<Eigen::Vector3f> const &foil_points,
+	std::vector<SDL_FPoint> &transformed_foil_points,
+	std::vector<Eigen::Vector3f> const &cylinder_points,
+	std::vector<SDL_FPoint> &transformed_cylinder_points,
+	Eigen::Projective3f world_to_screen, craft_layout layout,
+	Eigen::Matrix4f hull_to_world, color rudder_color,
+	color daggerboard_color, color sail_color, color hull_color)
+{
+	// draw hull
+	auto hull_transform =
+		Eigen::AngleAxisf(-M_PI_2, Eigen::Vector3f::UnitX()) *
+		Eigen::Scaling(Eigen::Vector3f{ layout.diameter_hull,
+			layout.diameter_hull, layout.length_hull }) *
+		Eigen::Translation3f(Eigen::Vector3f(0, 0, 0.5f));
+
+	draw_lines(renderer, cylinder_points, transformed_cylinder_points,
+		world_to_screen.matrix() * hull_to_world *
+			hull_transform.matrix(),
+		hull_color);
+
+	Eigen::Matrix3f foil_flat_to_vertical;
+	foil_flat_to_vertical << 0, 1, 0, //
+		-1, 0, 0, //
+		0, 0, 1;
+
+	auto common_foil_transform =
+		foil_flat_to_vertical * Eigen::Translation3f(-0.25f, 0, 0);
+
+	auto rudder_transform = Eigen::Translation3f(Eigen::Vector3f{ 0,
+					layout.rear_hull_distance_root_rudder,
+					-layout.radial_distance_rudder -
+						layout.span_rudder / 2 }) *
+		Eigen::Scaling(Eigen::Vector3f(layout.chord_rudder,
+			layout.chord_rudder, layout.span_rudder)) *
+		common_foil_transform;
+
+	auto daggerboard_transform =
+		Eigen::Translation3f(Eigen::Vector3f{ 0,
+			layout.rear_hull_distance_root_daggerboard,
+			-layout.radial_distance_daggerboard -
+				layout.span_daggerboard / 2 }) *
+		Eigen::Scaling(Eigen::Vector3f(layout.chord_daggerboard,
+			layout.chord_daggerboard, layout.span_daggerboard)) *
+		common_foil_transform;
+
+	auto sail_transform =
+		Eigen::Translation3f(Eigen::Vector3f{ 0,
+			layout.rear_hull_distance_root_sail,
+			layout.radial_distance_sail + layout.span_sail / 2 }) *
+		Eigen::Scaling(Eigen::Vector3f(layout.chord_sail,
+			layout.chord_sail, layout.span_sail)) *
+		common_foil_transform;
+
+	draw_lines(renderer, foil_points, transformed_foil_points,
+		world_to_screen.matrix() * hull_to_world *
+			rudder_transform.matrix(),
+		rudder_color);
+	draw_lines(renderer, foil_points, transformed_foil_points,
+		world_to_screen.matrix() * hull_to_world *
+			daggerboard_transform.matrix(),
+		daggerboard_color);
+	draw_lines(renderer, foil_points, transformed_foil_points,
+		world_to_screen.matrix() * hull_to_world *
+			sail_transform.matrix(),
+		sail_color);
+}
+
 // This is called over and over, possibly at the refresh rate of
 // the display or some other metric that the platform dictates.
 SDL_AppResult SDL_AppIterate(void *appstate)
@@ -449,7 +567,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 	app_state *as = static_cast<app_state *>(appstate);
 
 	Eigen::Vector3f camera_position;
-	camera_position << 0, -3, 0;
+	camera_position << 0, -1, 0;
 
 	int w = 640;
 	int h = 480;
@@ -486,30 +604,48 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
 	color tank_green{ 167, 255, 178, 255 };
 
-	// Draw foil
+	auto layout = standard_layout();
+
+	Eigen::Vector3f rear_hull_position(0, 0, 0);
+
 	float omega = 0.5;
 	float angle = omega * t;
-	Eigen::Transform<float, 3, Eigen::Isometry> cube_rotation(
-		Eigen::Translation3f(Eigen::Vector3f(-1, 0, 0)) *
-		Eigen::AngleAxisf(
-			angle, Eigen::Vector3f(1, 2, 3).normalized()) *
-		Eigen::Translation3f(Eigen::Vector3f(-0.5, 0, 0)));
+	(void)angle;
 
-	auto foil_transform = (world_to_screen * cube_rotation).matrix();
-	draw_lines(as->renderer, as->foil, as->foil_transformed, foil_transform,
-		tank_green);
+	auto hull_to_world = (Eigen::Translation3f(rear_hull_position) *
+		// Eigen::AngleAxisf(
+		// angle, Eigen::Vector3f(1, 2, 3).normalized())
+		Eigen::AngleAxisf(-M_PI_2, Eigen::Vector3f::UnitZ()))
+				     .matrix();
 
-	// Draw cylinder
-	float cylinder_omega = -0.25;
-	float cylinder_angle = cylinder_omega * t;
-	Eigen::Transform<float, 3, Eigen::Isometry> cylinder_rotation(
-		Eigen::Translation3f(Eigen::Vector3f(1, 0, 0)) *
-		Eigen::AngleAxisf(
-			cylinder_angle, Eigen::Vector3f(6, 5, 4).normalized()));
-	auto cylinder_transform =
-		(world_to_screen * cylinder_rotation).matrix();
-	draw_lines(as->renderer, as->cylinder, as->cylinder_transformed,
-		cylinder_transform, tank_green);
+	draw_craft(as->renderer, as->foil, as->foil_transformed, as->cylinder,
+		as->cylinder_transformed, world_to_screen, layout,
+		hull_to_world, tank_green, tank_green, tank_green, tank_green);
+
+	// // Draw foil
+	// float omega = 0.5;
+	// float angle = omega * t;
+	// Eigen::Transform<float, 3, Eigen::Isometry> cube_rotation(
+	// 	Eigen::Translation3f(Eigen::Vector3f(-1, 0, 0)) *
+	// 	Eigen::AngleAxisf(
+	// 		angle, Eigen::Vector3f(1, 2, 3).normalized()) *
+	// 	Eigen::Translation3f(Eigen::Vector3f(-0.5, 0, 0)));
+
+	// auto foil_transform = (world_to_screen * cube_rotation).matrix();
+	// draw_lines(as->renderer, as->foil, as->foil_transformed, foil_transform,
+	// 	tank_green);
+
+	// // Draw cylinder
+	// float cylinder_omega = -0.25;
+	// float cylinder_angle = cylinder_omega * t;
+	// Eigen::Transform<float, 3, Eigen::Isometry> cylinder_rotation(
+	// 	Eigen::Translation3f(Eigen::Vector3f(1, 0, 0)) *
+	// 	Eigen::AngleAxisf(
+	// 		cylinder_angle, Eigen::Vector3f(6, 5, 4).normalized()));
+	// auto cylinder_transform =
+	// 	(world_to_screen * cylinder_rotation).matrix();
+	// draw_lines(as->renderer, as->cylinder, as->cylinder_transformed,
+	// 	cylinder_transform, tank_green);
 
 	SDL_RenderPresent(as->renderer);
 

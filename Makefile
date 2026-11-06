@@ -5,7 +5,8 @@ INCLUDE_FILES=$(wildcard include/*.h)
 FLAGS=-O0 -g -Wall -Wextra -Wpedantic -Werror -Iinclude
 CXX=clang++
 
-all: build/test build/sim
+all:
+	cmake --build build
 	./build/sim
 
 demo: build/demo
