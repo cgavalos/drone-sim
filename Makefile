@@ -6,9 +6,14 @@ FLAGS=-O0 -g -Wall -Wextra -Wpedantic -Werror -Iinclude
 CXX=clang++
 
 all:
-	cmake -S . -B build
+	cmake -S . -B build -G Ninja
 	cmake --build build
 	./build/sim
+
+emcc:
+	emcmake cmake -B emcc-build -DEMSCRIPTEN=ON
+	cmake --build emcc-build
+	cd emcc-build && python3 -m http.server
 
 demo: build/demo
 	./build/demo
@@ -23,7 +28,7 @@ build/sim: $(SRC_FILES) $(INCLUDE_FILES)
 	@mv build/_sim build/sim
 
 clean:
-	rm -r build
+	rm -r build emcc-build
 
 csv: build/demo
 	./build/demo > util/top.csv

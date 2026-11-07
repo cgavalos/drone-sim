@@ -1,4 +1,4 @@
 sim
 build/
 .DS_Store
-sdl/
+emcc-build/
