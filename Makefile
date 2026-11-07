@@ -6,6 +6,7 @@ FLAGS=-O0 -g -Wall -Wextra -Wpedantic -Werror -Iinclude
 CXX=clang++
 
 all:
+	cmake -S . -B build
 	cmake --build build
 	./build/sim
 
