@@ -95,6 +95,11 @@ craft_layout standard_layout()
 	return layout;
 }
 
+struct diff_area {
+	Eigen::Vector3f body_position;
+	Eigen::Vector3f body_normal;
+};
+
 struct sim_state {
 	Eigen::Vector3f position;
 	Eigen::Vector3f velocity;
@@ -106,6 +111,8 @@ struct sim_state {
 	float sail_angle;
 
 	craft_layout layout;
+
+	std::vector<diff_area> *hull_body_points;
 
 	sim_state operator+(sim_deriv deriv);
 };
@@ -121,7 +128,8 @@ sim_state sim_state::operator+(sim_deriv deriv)
 		angular_velocity + deriv.angular_acceleration,
 		rudder_angle + deriv.rudder_angular_velocity,
 		daggerboard_angle + deriv.daggerboard_angular_velocity,
-		sail_angle + deriv.sail_angular_velocity, standard_layout() };
+		sail_angle + deriv.sail_angular_velocity, standard_layout(), 
+		hull_body_points };
 }
 
 sim_deriv sim_deriv::operator+(sim_deriv o)
@@ -157,6 +165,65 @@ sim_deriv compute_sim_deriv(float time, sim_state state)
 
 using ST = float;
 
+// wave function: [wave positions] -> [(wave height, wave velocity)]
+// wave positions are (x, y)
+// template <class T>
+
+template <class T>
+struct wave_result {
+	T height;
+	Eigen::Vector2<T> velocity;
+};
+
+// Wave position is: x = normal x position, y = height above mean
+template <class T>
+wave_result<T> fifth_order_stokes_deep_water(
+	Eigen::Vector2<T> wave_position,
+	T k,
+	T eps,
+	T g
+) {
+	auto x = wave_position.x();
+	auto y = wave_position.y();
+
+	T c1 = std::cos(1 * k * x);
+	T c2 = std::cos(2 * k * x);
+	T c3 = std::cos(3 * k * x);
+	T c4 = std::cos(4 * k * x);
+	T c5 = std::cos(5 * k * x);
+
+	T e2 = eps * eps;
+	T e3 = e2 * eps;
+	T e4 = e3 * eps;
+	T e5 = e4 * eps;
+
+	T k_eta = eps * c1 + 
+		e2 * c2 / 2 + 
+		e3 * (c3 - c1) * 3 / 8 + 
+		e4 * (c2 + c4) / 3 + 
+		e5 * (-422 * c1 + 297 * c3 + 125 * c5) / 384;
+
+	T eky = std::exp(k * y);
+	T e2ky = eky * eky;
+	T e3ky = e2ky * eky;
+	
+	T s1 = std::sin(1 * k * x);
+	T s2 = std::sin(2 * k * x);
+	T s3 = std::sin(3 * k * x);
+
+	T grad_factor = std::sqrt(k * k * k / g);
+	T grad_x = -k * (1 + e2 / 2 + e4 / 8) + eps * eky * k * c1 - e3 * eky * k * c1 / 2 + 
+		e4 * e2ky * k * c2 + e5 * (-37 * eky * k * c1 / 24 + e3ky * 3 * k * c3 / 12);
+	T grad_y = eps * k * eky * s1 - e3 * k * eky * s1 / 2 + 
+		e4 * k * e2ky * s2 + e5 * (-37 * k * eky * s1 / 24 + 3 * k * e3ky * s3 / 12);
+
+	return {
+		k_eta / k,
+		{grad_x / grad_factor, grad_y / grad_factor}
+	};
+}
+
+
 struct app_state {
 	SDL_Window *window;
 	SDL_Renderer *renderer;
@@ -164,6 +231,10 @@ struct app_state {
 	Uint64 last_frame_ticks;
 	std::vector<Eigen::Vector3f> cylinder, foil;
 	std::vector<SDL_FPoint> cylinder_transformed, foil_transformed;
+	std::vector<SDL_FPoint> wave_points;
+
+	std::vector<diff_area> hull_body_points;
+	sim_state sim_state;
 };
 
 // This will be called once before anything else. argc/argv work
@@ -204,6 +275,33 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 
 	state.foil = make_foil(8);
 	state.cylinder = make_cylinder(10);
+
+	sim_state sim_state;
+
+	sim_state.daggerboard_angle = 0;
+	sim_state.rudder_angle = 0;
+	sim_state.sail_angle = 0;
+
+	sim_state.layout = standard_layout();
+
+	sim_state.position = Eigen::Vector3f{0, 0, 1};
+	sim_state.velocity = Eigen::Vector3f::Zero();
+
+	sim_state.attitude = Eigen::AngleAxisf(0.1, Eigen::Vector3f::UnitX());
+	sim_state.angular_velocity = Eigen::Vector3f::Zero();
+
+	sim_state.hull_body_points = &state.hull_body_points;
+
+	// const auto L = sim_state.layout.length_hull;
+	// const auto D = sim_state.layout.diameter_hull;
+	// const auto total_area = 2 * M_PI * D * D / 4 + L * M_PI * D;
+
+	// const auto 
+
+	// Eigen::Matrix4f mat;
+	// Eigen::Vector3f pos;
+
+	// auto res = mat * pos;
 
 	app_state *out = new app_state;
 	*out = state;
@@ -462,11 +560,34 @@ std::vector<Eigen::Vector3f> make_cube()
 	return cube_points;
 }
 
-// Eigen::Transform<float, 3, Eigen::Isometry> look_at(
-// 	Eigen::Vector3f at, Eigen::Vector3f from, Eigen::Vector3f up)
-// {
+Eigen::Matrix4f look_at(
+	Eigen::Vector3f at, Eigen::Vector3f from, Eigen::Vector3f up)
+{
+	auto f = (at - from).normalized();
+	auto r = f.cross(up);
+	auto u = r.cross(f);
 
-// }
+	Eigen::Matrix4f camera_to_world;
+	camera_to_world << r.x(), f.x(), u.x(), 0, //
+					   r.y(), f.y(), u.y(), 0, //
+					   r.z(), f.z(), u.z(), 0, //
+					   0, 0, 0, 1;
+	
+	Eigen::Matrix4f trans;
+	trans << 1, 0, 0, -from.x(), //
+	         0, 1, 0, -from.y(), //
+			 0, 0, 1, -from.z(), //
+			 0, 0, 0, 1;
+	
+	return camera_to_world.transpose() * trans;		
+
+	// Eigen::Matrix4f ret;
+	// ret << r.x(), r.y(), r.z(), -from.x(),
+	// 	   f.x(), f.y(), f.z(), -from.y(),
+	// 	   u.x(), u.y(), u.z(), -from.z(),
+	// 	   0, 0, 0, 1;
+	// return ret;
+}
 
 struct color {
 	Uint8 r, g, b, a;
@@ -498,7 +619,7 @@ void draw_craft(SDL_Renderer *renderer,
 	std::vector<SDL_FPoint> &transformed_foil_points,
 	std::vector<Eigen::Vector3f> const &cylinder_points,
 	std::vector<SDL_FPoint> &transformed_cylinder_points,
-	Eigen::Projective3f world_to_screen, craft_layout layout,
+	Eigen::Matrix4f world_to_screen, craft_layout layout,
 	Eigen::Matrix4f hull_to_world, color rudder_color,
 	color daggerboard_color, color sail_color, color hull_color)
 {
@@ -510,7 +631,7 @@ void draw_craft(SDL_Renderer *renderer,
 		Eigen::Translation3f(Eigen::Vector3f(0, 0, 0.5f));
 
 	draw_lines(renderer, cylinder_points, transformed_cylinder_points,
-		world_to_screen.matrix() * hull_to_world *
+		world_to_screen * hull_to_world *
 			hull_transform.matrix(),
 		hull_color);
 
@@ -548,15 +669,15 @@ void draw_craft(SDL_Renderer *renderer,
 		common_foil_transform;
 
 	draw_lines(renderer, foil_points, transformed_foil_points,
-		world_to_screen.matrix() * hull_to_world *
+		world_to_screen * hull_to_world *
 			rudder_transform.matrix(),
 		rudder_color);
 	draw_lines(renderer, foil_points, transformed_foil_points,
-		world_to_screen.matrix() * hull_to_world *
+		world_to_screen * hull_to_world *
 			daggerboard_transform.matrix(),
 		daggerboard_color);
 	draw_lines(renderer, foil_points, transformed_foil_points,
-		world_to_screen.matrix() * hull_to_world *
+		world_to_screen * hull_to_world *
 			sail_transform.matrix(),
 		sail_color);
 }
@@ -569,8 +690,8 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
 	const Uint64 our_ticks = SDL_GetTicks();
 
-	Eigen::Vector3f camera_position;
-	camera_position << 0, -1, 0;
+	// Eigen::Vector3f camera_position{0, -2, 2};
+	Eigen::Vector3f camera_position{0, -18, 18};
 
 	int w = 640;
 	int h = 480;
@@ -596,11 +717,21 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
 	Eigen::Transform<float, 3, Eigen::Isometry> flip;
 	Eigen::Matrix4f flip_mat;
-	flip_mat << 1, 0, 0, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 0, 0, 1;
+	// camera to projection axes
+	flip_mat << 1, 0, 0, 0, //
+				0, 0, 1, 0, //
+				0, -1, 0, 0, //
+				0, 0, 0, 1;
 	flip = flip_mat;
 
+	// auto camera_transform = look_at({0, 0, 0}, {0, -10, 10}, {0, 0, 1});
+	auto camera_transform = look_at({0, 0, 0}, camera_position, {0, 0, 1});
+	// std::cout << "ours" << std::endl;
+	// std::cout << camera_transform << std::endl;
+	// std::cout << "good" << std::endl;
+	// std::cout << translation.matrix() << std::endl;
 	auto world_to_screen =
-		to_screen * projection * flip * attitude * translation;
+		to_screen * projection * flip * camera_transform;
 
 	SDL_SetRenderDrawColor(as->renderer, 0, 0, 0, 0);
 	SDL_RenderClear(as->renderer);
@@ -657,6 +788,34 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 	sprintf(fps, "%.2f FPS", 1.0f / (ticks_since_last_frame * 1e-3f));
 
 	SDL_RenderDebugText(as->renderer, 10, 10, fps);
+
+	SDL_SetRenderDrawColor(as->renderer, 0, 0, 255, 255);
+
+	auto n = 100;
+	auto dx = 130.0f;
+	auto dy = 20.0f;
+
+	as->wave_points.resize(n * n);
+
+	float lamb = 130.0f;
+	float H = 18.0f;
+	float k = 2 * M_PI / lamb;
+	float eps = k * H / 2;
+	float g = 9.81;
+
+	for (int x = 0; x < n; x++) {
+		for (int y = 0; y < n; y++) {
+			int i = x * n + y;
+			float xp = x * dx / n - dx / 2;
+			float yp = y * dy / n - dy / 2;
+			Eigen::Vector2f wave_position{xp, 0};
+			auto res = fifth_order_stokes_deep_water(wave_position, k, eps, g);
+			Eigen::Vector4f sp = world_to_screen * Eigen::Vector4f{xp, yp, res.height, 1};
+			as->wave_points[i] = {sp.x() / sp.w(), sp.y() / sp.w()};
+		}
+	}
+
+	SDL_RenderPoints(as->renderer, as->wave_points.data(), as->wave_points.size());
 
 	SDL_RenderPresent(as->renderer);
 

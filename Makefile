@@ -1,13 +1,16 @@
 .PHONY: clean all csv test format
 
-SRC_FILES=$(wildcard src/*.c)
-INCLUDE_FILES=$(wildcard include/*.h)
+SRC_FILES=$(wildcard src/*.cpp)
+INCLUDE_FILES=$(wildcard include/*.hpp)
 FLAGS=-O0 -g -Wall -Wextra -Wpedantic -Werror -Iinclude
 CXX=clang++
 
 all:
 	cmake -S . -B build -G Ninja
 	cmake --build build
+	./build/sim
+
+fast: build/sim
 	./build/sim
 
 emcc:
@@ -24,7 +27,7 @@ build/demo:
 
 build/sim: $(SRC_FILES) $(INCLUDE_FILES)
 	mkdir -p build
-	$(CXX) $(FLAGS) src/sim.cpp -o build/_sim
+	$(CXX) $(FLAGS) -I/usr/include/eigen3 -lSDL3 src/sim.cpp -o build/_sim
 	@mv build/_sim build/sim
 
 clean:
