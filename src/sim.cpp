@@ -13,6 +13,62 @@
 std::vector<Eigen::Vector3f> make_foil(int divisor);
 std::vector<Eigen::Vector3f> make_cylinder(int n_panels);
 
+template <class T>
+struct wave_result {
+	T height;
+	Eigen::Vector2<T> velocity;
+};
+
+// Wave position is: x = normal x position, y = height above mean
+// wave function: [wave positions] -> [(wave height, wave velocity)]
+// wave positions are (x, y)
+template <class T>
+wave_result<T> fifth_order_stokes_deep_water(
+	Eigen::Vector2<T> wave_position,
+	T k,
+	T eps,
+	T g
+) {
+	auto x = wave_position.x();
+	auto y = wave_position.y();
+
+	T c1 = std::cos(1 * k * x);
+	T c2 = std::cos(2 * k * x);
+	T c3 = std::cos(3 * k * x);
+	T c4 = std::cos(4 * k * x);
+	T c5 = std::cos(5 * k * x);
+
+	T e2 = eps * eps;
+	T e3 = e2 * eps;
+	T e4 = e3 * eps;
+	T e5 = e4 * eps;
+
+	T k_eta = eps * c1 + 
+		e2 * c2 / 2 + 
+		e3 * (c3 - c1) * 3 / 8 + 
+		e4 * (c2 + c4) / 3 + 
+		e5 * (-422 * c1 + 297 * c3 + 125 * c5) / 384;
+
+	T eky = std::exp(k * y);
+	T e2ky = eky * eky;
+	T e3ky = e2ky * eky;
+	
+	T s1 = std::sin(1 * k * x);
+	T s2 = std::sin(2 * k * x);
+	T s3 = std::sin(3 * k * x);
+
+	T grad_factor = std::sqrt(k * k * k / g);
+	T grad_x = -k * (1 + e2 / 2 + e4 / 8) + eps * eky * k * c1 - e3 * eky * k * c1 / 2 + 
+		e4 * e2ky * k * c2 + e5 * (-37 * eky * k * c1 / 24 + e3ky * 3 * k * c3 / 12);
+	T grad_y = eps * k * eky * s1 - e3 * k * eky * s1 / 2 + 
+		e4 * k * e2ky * s2 + e5 * (-37 * k * eky * s1 / 24 + 3 * k * e3ky * s3 / 12);
+
+	return {
+		k_eta / k,
+		{grad_x / grad_factor, grad_y / grad_factor}
+	};
+}
+
 Eigen::Quaternionf quaternion_derivative(
 	Eigen::Quaternionf quat, Eigen::Vector3f omega)
 {
@@ -98,6 +154,7 @@ craft_layout standard_layout()
 struct diff_area {
 	Eigen::Vector3f body_position;
 	Eigen::Vector3f body_normal;
+	float area;
 };
 
 struct sim_state {
@@ -114,10 +171,20 @@ struct sim_state {
 
 	std::vector<diff_area> *hull_body_points;
 
-	sim_state operator+(sim_deriv deriv);
+	float k;
+	float eps;
+	float g;
+
+	Eigen::Vector3f rear_of_craft() const;
+
+	sim_state operator+(sim_deriv deriv) const;
 };
 
-sim_state sim_state::operator+(sim_deriv deriv)
+Eigen::Vector3f sim_state::rear_of_craft() const {
+	return position + attitude * Eigen::Vector3f{0, -layout.length_hull/2, 0};
+}
+
+sim_state sim_state::operator+(sim_deriv deriv) const
 {
 	auto qd = quaternion_derivative(attitude, deriv.angular_velocity);
 	Eigen::Quaternionf new_attitude(attitude.w() + qd.w(),
@@ -129,7 +196,7 @@ sim_state sim_state::operator+(sim_deriv deriv)
 		rudder_angle + deriv.rudder_angular_velocity,
 		daggerboard_angle + deriv.daggerboard_angular_velocity,
 		sail_angle + deriv.sail_angular_velocity, standard_layout(), 
-		hull_body_points };
+		hull_body_points, k, eps, g};
 }
 
 sim_deriv sim_deriv::operator+(sim_deriv o)
@@ -149,12 +216,69 @@ sim_deriv sim_deriv::operator*(float f)
 		daggerboard_angular_velocity * f, sail_angular_velocity * f };
 }
 
+int max(int a, int b) {
+	return a > b ? a : b;
+}
+
 sim_deriv compute_sim_deriv(float time, sim_state state)
 {
 	(void)time;
 	(void)state;
-	auto accel = Eigen::Vector3f{ 0, 0, 0 };
-	auto ang_accel = accel;
+	
+	Eigen::Vector3f total_force = Eigen::Vector3f::Zero();
+	auto s_rear_com = Eigen::Vector3f{0, -state.layout.length_hull/2, 0};
+	auto rho = 1000.0f;
+
+	for (auto diff_area : *state.hull_body_points) {
+		auto s_p_com = diff_area.body_position + s_rear_com;
+		auto world_position = state.position + state.attitude * s_p_com;
+		
+		Eigen::Vector2f wave_position{world_position.x(), 0};
+		auto wave_res = fifth_order_stokes_deep_water(
+			wave_position,
+			state.k,
+			state.eps,
+			state.g
+		);
+
+		auto depth = wave_res.height - world_position.z();
+		
+		if (depth < 0) {
+			depth = 0;
+		}
+
+		auto pressure = rho * state.g * depth;
+
+		auto world_normal = state.attitude * diff_area.body_normal;
+
+		total_force -= world_normal * (pressure * diff_area.area);
+		
+		// std::cout << total_force << std::endl;
+	}
+
+	// std::cout << "done?" << std::endl;
+
+	// exit(EXIT_FAILURE);
+
+	auto v = state.velocity.norm();
+	auto q = rho * v * v / 2;
+	auto Cd = 1.2f;
+	auto S = state.layout.length_hull * state.layout.diameter_hull;
+	auto drag = -state.velocity.normalized() * Cd * q * S;
+
+	total_force += drag;
+
+	auto m = 5; // kg
+	total_force += Eigen::Vector3f::UnitZ() * -state.g * m;
+
+	// std::cout << total_force << std::endl;
+
+	if (std::isnan(total_force.x()) || std::isnan(total_force.y()) || std::isnan(total_force.z())) {
+		exit(EXIT_FAILURE);	
+	}
+
+	auto accel = total_force / m;
+	auto ang_accel = Eigen::Vector3f::Zero();
 	auto rudder_vel = 0.0f;
 	auto dagger_vel = 0.0f;
 	auto sail_vel = 0.0f;
@@ -164,65 +288,6 @@ sim_deriv compute_sim_deriv(float time, sim_state state)
 }
 
 using ST = float;
-
-// wave function: [wave positions] -> [(wave height, wave velocity)]
-// wave positions are (x, y)
-// template <class T>
-
-template <class T>
-struct wave_result {
-	T height;
-	Eigen::Vector2<T> velocity;
-};
-
-// Wave position is: x = normal x position, y = height above mean
-template <class T>
-wave_result<T> fifth_order_stokes_deep_water(
-	Eigen::Vector2<T> wave_position,
-	T k,
-	T eps,
-	T g
-) {
-	auto x = wave_position.x();
-	auto y = wave_position.y();
-
-	T c1 = std::cos(1 * k * x);
-	T c2 = std::cos(2 * k * x);
-	T c3 = std::cos(3 * k * x);
-	T c4 = std::cos(4 * k * x);
-	T c5 = std::cos(5 * k * x);
-
-	T e2 = eps * eps;
-	T e3 = e2 * eps;
-	T e4 = e3 * eps;
-	T e5 = e4 * eps;
-
-	T k_eta = eps * c1 + 
-		e2 * c2 / 2 + 
-		e3 * (c3 - c1) * 3 / 8 + 
-		e4 * (c2 + c4) / 3 + 
-		e5 * (-422 * c1 + 297 * c3 + 125 * c5) / 384;
-
-	T eky = std::exp(k * y);
-	T e2ky = eky * eky;
-	T e3ky = e2ky * eky;
-	
-	T s1 = std::sin(1 * k * x);
-	T s2 = std::sin(2 * k * x);
-	T s3 = std::sin(3 * k * x);
-
-	T grad_factor = std::sqrt(k * k * k / g);
-	T grad_x = -k * (1 + e2 / 2 + e4 / 8) + eps * eky * k * c1 - e3 * eky * k * c1 / 2 + 
-		e4 * e2ky * k * c2 + e5 * (-37 * eky * k * c1 / 24 + e3ky * 3 * k * c3 / 12);
-	T grad_y = eps * k * eky * s1 - e3 * k * eky * s1 / 2 + 
-		e4 * k * e2ky * s2 + e5 * (-37 * k * eky * s1 / 24 + 3 * k * e3ky * s3 / 12);
-
-	return {
-		k_eta / k,
-		{grad_x / grad_factor, grad_y / grad_factor}
-	};
-}
-
 
 struct app_state {
 	SDL_Window *window;
@@ -234,8 +299,127 @@ struct app_state {
 	std::vector<SDL_FPoint> wave_points;
 
 	std::vector<diff_area> hull_body_points;
+	float sim_time;
 	sim_state sim_state;
+	float h;
 };
+
+sim_state default_sim_state() {
+	sim_state sim_state;
+
+	sim_state.daggerboard_angle = 0;
+	sim_state.rudder_angle = 0;
+	sim_state.sail_angle = 0;
+
+	sim_state.layout = standard_layout();
+
+	sim_state.position = Eigen::Vector3f{0, 0, 1};
+	sim_state.velocity = Eigen::Vector3f::Zero();
+
+	sim_state.attitude = Eigen::AngleAxisf(0.1, Eigen::Vector3f::UnitX());
+	sim_state.angular_velocity = Eigen::Vector3f::Zero();
+
+
+	float lamb = 130.0f;
+	float H = 18.0f;
+	float k = 2 * M_PI / lamb;
+	float eps = k * H / 2;
+	float g = 9.81;
+
+	sim_state.k = k;
+	sim_state.eps = eps;
+	sim_state.g = g;
+
+	return sim_state;
+}
+
+void gen_hull_body_points(
+	std::vector<diff_area> &hull_body_points,
+	craft_layout layout
+) {
+	auto L = layout.length_hull;
+	auto D = layout.diameter_hull;
+
+	float side_area = M_PI * D * L;
+	float circle_area = M_PI * D * D / 4;
+
+	auto decimate = 2;
+
+	auto div_circle = 6 / decimate;
+	float circle_element_length = 1.0f / div_circle;
+
+	std::vector<diff_area> circle_side_areas;
+
+	for (int x = 0; x < div_circle; x++) {
+		for (int y = 0; y < div_circle; y++) {
+			float xp = circle_element_length / 2 + x * circle_element_length;
+			xp = xp * 2 - 1;
+			float yp = circle_element_length / 2 + y * circle_element_length;
+			yp = yp * 2 - 1;
+
+			if (xp * xp + yp * yp > 1) {
+				continue;
+			}
+
+			diff_area thisn;
+			thisn.body_normal = Eigen::Vector3f{0, -1, 0};
+			thisn.body_position = Eigen::Vector3f{xp * D/2, 0, yp * D/2};
+			circle_side_areas.push_back(thisn);
+		}
+	}
+
+	auto each_area = circle_area / circle_side_areas.size();
+
+	for (auto& a : circle_side_areas) {
+		a.area = each_area;
+	}
+
+	for (auto a : circle_side_areas) {
+		hull_body_points.push_back(a);
+		auto front_a = a;
+		front_a.body_normal.y() = 1;
+		front_a.body_position.y() = L;
+		hull_body_points.push_back(front_a);
+	}
+
+	auto div_side_ang = 10 / decimate;
+	auto div_side_length = 20 / decimate;
+
+	std::vector<diff_area> side_ones;
+
+	for (int t = 0; t < div_side_ang; t++) {
+		for (int l = 0; l < div_side_length; l++) {
+			float theta = 2 * M_PI * t / div_side_ang;
+			float x = std::sin(theta) * D / 2;
+			float z = std::cos(theta) * D / 2;
+			float dl = L / div_side_length;
+			float y = dl / 2 + dl * l;
+
+			Eigen::Vector3f n{x, 0, z};
+			n = n.normalized();
+
+			diff_area thisn;
+			thisn.body_position = {x, y, z};
+			thisn.body_normal = n;
+			side_ones.push_back(thisn);
+		}
+	}
+
+	auto side_each_area = side_area / side_ones.size();
+
+	for (auto& a : side_ones) {
+		a.area = side_each_area;
+	}
+
+	for (auto a : side_ones) {
+		hull_body_points.push_back(a);
+	}
+
+	// for (auto a : hull_body_points) {
+	// 	std::cout << a.body_position.x() << "," << a.body_position.y() << 
+	// 		"," << a.body_position.z() << std::endl;
+	// }
+}
 
 // This will be called once before anything else. argc/argv work
 // like they always do. If this returns SDL_APP_CONTINUE, the app runs.
@@ -260,52 +444,37 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 		return SDL_APP_FAILURE;
 	}
 
-	app_state state;
+	app_state *state = new app_state;
 
 	if (!SDL_CreateWindowAndRenderer("Drone Simulator", 640, 480,
-		    SDL_WINDOW_RESIZABLE, &state.window, &state.renderer)) {
+		    SDL_WINDOW_RESIZABLE, &state->window, &state->renderer)) {
 		return SDL_APP_FAILURE;
 	}
 
-	SDL_SetRenderVSync(state.renderer, 1);
-	SDL_SetWindowRelativeMouseMode(state.window, false);
-	SDL_SetWindowMouseGrab(state.window, false);
+	SDL_SetRenderVSync(state->renderer, 1);
+	SDL_SetWindowRelativeMouseMode(state->window, false);
+	SDL_SetWindowMouseGrab(state->window, false);
 
-	state.start_ticks = SDL_GetTicks();
+	state->start_ticks = SDL_GetTicks();
 
-	state.foil = make_foil(8);
-	state.cylinder = make_cylinder(10);
+	state->foil = make_foil(8);
+	state->cylinder = make_cylinder(10);
 
-	sim_state sim_state;
+	state->sim_time = 0.0f;
+	state->h = 1e-3;
 
-	sim_state.daggerboard_angle = 0;
-	sim_state.rudder_angle = 0;
-	sim_state.sail_angle = 0;
+	state->sim_state = default_sim_state();
 
-	sim_state.layout = standard_layout();
+	state->sim_state.hull_body_points = &state->hull_body_points;
 
-	sim_state.position = Eigen::Vector3f{0, 0, 1};
-	sim_state.velocity = Eigen::Vector3f::Zero();
+	gen_hull_body_points(
+		state->hull_body_points,
+		state->sim_state.layout
+	);
 
-	sim_state.attitude = Eigen::AngleAxisf(0.1, Eigen::Vector3f::UnitX());
-	sim_state.angular_velocity = Eigen::Vector3f::Zero();
+	// exit(EXIT_SUCCESS);
 
-	sim_state.hull_body_points = &state.hull_body_points;
-
-	// const auto L = sim_state.layout.length_hull;
-	// const auto D = sim_state.layout.diameter_hull;
-	// const auto total_area = 2 * M_PI * D * D / 4 + L * M_PI * D;
-
-	// const auto 
-
-	// Eigen::Matrix4f mat;
-	// Eigen::Vector3f pos;
-
-	// auto res = mat * pos;
-
-	app_state *out = new app_state;
-	*out = state;
-	*appstate = out;
+	*appstate = state;
 
 	return SDL_APP_CONTINUE;
 }
@@ -697,8 +866,6 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 	int h = 480;
 	SDL_GetWindowSize(as->window, &w, &h);
 
-	float t = (our_ticks - as->start_ticks) / 1000.0;
-
 	auto camera_attitude = Eigen::AngleAxisf(0, Eigen::Vector3f::UnitZ());
 
 	Eigen::Transform<float, 3, Eigen::Affine> translation(
@@ -740,17 +907,21 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
 	auto layout = standard_layout();
 
-	Eigen::Vector3f rear_hull_position(0, 0, 0);
+	float t = (our_ticks - as->start_ticks) / 1000.0;
 
-	float omega = 0.5;
-	float angle = omega * t;
-	(void)angle;
+	while (as->sim_time < t) {
+		auto res = rk4_step(compute_sim_deriv, as->sim_time, as->sim_state, as->h);
+		as->sim_time = res.t;
+		as->sim_state = res.y;
+		// std::cout << "Stepped! " << as->sim_time << "\n";
+	}
 
-	auto hull_to_world = (Eigen::Translation3f(rear_hull_position) *
-		// Eigen::AngleAxisf(
-		// angle, Eigen::Vector3f(1, 2, 3).normalized())
-		Eigen::AngleAxisf(-M_PI_2, Eigen::Vector3f::UnitZ()))
-				     .matrix();
+	// std::cout << "Done for this frame!" << std::endl;
+
+	Eigen::Vector3f rear_hull_position = as->sim_state.rear_of_craft();
+
+	Eigen::Matrix4f hull_to_world = (Eigen::Translation3f(rear_hull_position) * 
+		as->sim_state.attitude).matrix();
 
 	draw_craft(as->renderer, as->foil, as->foil_transformed, as->cylinder,
 		as->cylinder_transformed, world_to_screen, layout,
@@ -787,7 +958,13 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 	char fps[16] = { 0 };
 	sprintf(fps, "%.2f FPS", 1.0f / (ticks_since_last_frame * 1e-3f));
 
+	char pos[64] = {0};
+
+	auto p = as->sim_state.position;
+	sprintf(pos, "Pos: <%.2f, %.2f, %.2f>", p.x(), p.y(), p.z());
+
 	SDL_RenderDebugText(as->renderer, 10, 10, fps);
+	SDL_RenderDebugText(as->renderer, 10, 40, pos);
 
 	SDL_SetRenderDrawColor(as->renderer, 0, 0, 255, 255);
 
@@ -797,11 +974,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
 	as->wave_points.resize(n * n);
 
-	float lamb = 130.0f;
-	float H = 18.0f;
-	float k = 2 * M_PI / lamb;
-	float eps = k * H / 2;
-	float g = 9.81;
+	
 
 	for (int x = 0; x < n; x++) {
 		for (int y = 0; y < n; y++) {
@@ -809,8 +982,10 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 			float xp = x * dx / n - dx / 2;
 			float yp = y * dy / n - dy / 2;
 			Eigen::Vector2f wave_position{xp, 0};
-			auto res = fifth_order_stokes_deep_water(wave_position, k, eps, g);
-			Eigen::Vector4f sp = world_to_screen * Eigen::Vector4f{xp, yp, res.height, 1};
+			auto res = fifth_order_stokes_deep_water(wave_position, 
+				as->sim_state.k, as->sim_state.eps, as->sim_state.g);
+			Eigen::Vector4f sp = world_to_screen * 
+				Eigen::Vector4f{xp, yp, res.height, 1};
 			as->wave_points[i] = {sp.x() / sp.w(), sp.y() / sp.w()};
 		}
 	}

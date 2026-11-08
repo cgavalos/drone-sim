@@ -2,7 +2,7 @@
 
 SRC_FILES=$(wildcard src/*.cpp)
 INCLUDE_FILES=$(wildcard include/*.hpp)
-FLAGS=-O0 -g -Wall -Wextra -Wpedantic -Werror -Iinclude
+FLAGS=-O0 -g -Wall -Wextra -Wpedantic -Werror -Iinclude -O3
 CXX=clang++
 
 all:
