@@ -161,6 +161,7 @@ struct app_state {
 	SDL_Window *window;
 	SDL_Renderer *renderer;
 	Uint64 start_ticks;
+	Uint64 last_frame_ticks;
 	std::vector<Eigen::Vector3f> cylinder, foil;
 	std::vector<SDL_FPoint> cylinder_transformed, foil_transformed;
 };
@@ -566,6 +567,8 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 {
 	app_state *as = static_cast<app_state *>(appstate);
 
+	const Uint64 our_ticks = SDL_GetTicks();
+
 	Eigen::Vector3f camera_position;
 	camera_position << 0, -1, 0;
 
@@ -573,7 +576,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 	int h = 480;
 	SDL_GetWindowSize(as->window, &w, &h);
 
-	float t = (SDL_GetTicks() - as->start_ticks) / 1000.0;
+	float t = (our_ticks - as->start_ticks) / 1000.0;
 
 	auto camera_attitude = Eigen::AngleAxisf(0, Eigen::Vector3f::UnitZ());
 
@@ -647,7 +650,17 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 	// draw_lines(as->renderer, as->cylinder, as->cylinder_transformed,
 	// 	cylinder_transform, tank_green);
 
+	SDL_SetRenderDrawColor(as->renderer, 255, 255, 255, 255);
+
+	auto ticks_since_last_frame = our_ticks - as->last_frame_ticks;
+	char fps[16] = { 0 };
+	sprintf(fps, "%.2f FPS", 1.0f / (ticks_since_last_frame * 1e-3f));
+
+	SDL_RenderDebugText(as->renderer, 10, 10, fps);
+
 	SDL_RenderPresent(as->renderer);
+
+	as->last_frame_ticks = our_ticks;
 
 	return SDL_APP_CONTINUE;
 }
