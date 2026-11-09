@@ -23,15 +23,15 @@ Eigen::Matrix4f look_at(
 
 	Eigen::Matrix4f camera_to_world;
 	camera_to_world << r.x(), f.x(), u.x(), 0, //
-					   r.y(), f.y(), u.y(), 0, //
-					   r.z(), f.z(), u.z(), 0, //
-					   0, 0, 0, 1;
+		r.y(), f.y(), u.y(), 0, //
+		r.z(), f.z(), u.z(), 0, //
+		0, 0, 0, 1;
 
 	Eigen::Matrix4f trans;
 	trans << 1, 0, 0, -from.x(), //
-		 0, 1, 0, -from.y(), //
-			 0, 0, 1, -from.z(), //
-			 0, 0, 0, 1;
+		0, 1, 0, -from.y(), //
+		0, 0, 1, -from.z(), //
+		0, 0, 0, 1;
 
 	return camera_to_world.transpose() * trans;
 
@@ -81,8 +81,7 @@ void draw_craft(SDL_Renderer *renderer,
 		Eigen::Translation3f(Eigen::Vector3f(0, 0, 0.5f));
 
 	draw_lines(renderer, cylinder_points, transformed_cylinder_points,
-		world_to_screen * hull_to_world *
-			hull_transform.matrix(),
+		world_to_screen * hull_to_world * hull_transform.matrix(),
 		hull_color);
 
 	Eigen::Matrix3f foil_flat_to_vertical;
@@ -119,15 +118,13 @@ void draw_craft(SDL_Renderer *renderer,
 		common_foil_transform;
 
 	draw_lines(renderer, foil_points, transformed_foil_points,
-		world_to_screen * hull_to_world *
-			rudder_transform.matrix(),
+		world_to_screen * hull_to_world * rudder_transform.matrix(),
 		rudder_color);
 	draw_lines(renderer, foil_points, transformed_foil_points,
 		world_to_screen * hull_to_world *
 			daggerboard_transform.matrix(),
 		daggerboard_color);
 	draw_lines(renderer, foil_points, transformed_foil_points,
-		world_to_screen * hull_to_world *
-			sail_transform.matrix(),
+		world_to_screen * hull_to_world * sail_transform.matrix(),
 		sail_color);
 }
