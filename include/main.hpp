@@ -1,0 +1,350 @@
+#ifndef SIM_HPP__
+#define SIM_HPP__
+
+#include <Eigen/Core>
+
+template <class T>
+Eigen::Quaternion<T> quaternion_derivative(
+	Eigen::Quaternion<T> quat, Eigen::Vector3<T> omega)
+{
+	T two = 2;
+	T p = omega.x();
+	T q = omega.y();
+	T r = omega.z();
+	T q0 = quat.w();
+	T q1 = quat.x();
+	T q2 = quat.y();
+	T q3 = quat.z();
+
+	return {
+		(0 - p * q1 - q * q2 - r * q3) / two,
+		(p * q0 + 0 + r * q2 - q * q3) / two,
+		(q * q0 - r * q1 + 0 + p * q3) / two,
+		(r * q0 + q * q1 - p * q2 + 0) / two,
+	};
+}
+
+template <class T>
+struct sim_deriv {
+	Eigen::Vector3<T> velocity;
+	Eigen::Vector3<T> acceleration;
+	Eigen::Vector3<T> angular_velocity;
+	Eigen::Vector3<T> angular_acceleration;
+
+	T rudder_angular_velocity;
+	T daggerboard_angular_velocity;
+	T sail_angular_velocity;
+
+	sim_deriv<T> operator+(sim_deriv<T> o);
+	sim_deriv<T> operator*(T f);
+};
+
+template <class T>
+struct craft_layout {
+	T length_hull;
+	T diameter_hull;
+
+	T chord_rudder;
+	T chord_daggerboard;
+	T chord_sail;
+
+	T span_rudder;
+	T span_daggerboard;
+	T span_sail;
+
+	T rear_hull_distance_root_rudder;
+	T rear_hull_distance_root_daggerboard;
+	T rear_hull_distance_root_sail;
+
+	T radial_distance_rudder;
+	T radial_distance_daggerboard;
+	T radial_distance_sail;
+};
+
+template <class T>
+craft_layout<T> standard_layout()
+{
+	T foot = 0.3048;
+	T inch = foot / 12;
+
+	craft_layout<T> layout;
+	layout.chord_sail = 9 * inch;
+	layout.span_sail = 4 * foot;
+	layout.radial_distance_sail = 3 * inch;
+
+	layout.chord_rudder = 3 * inch;
+	layout.span_rudder = 1.25 * foot;
+	layout.radial_distance_rudder = 3 * inch;
+
+	layout.chord_daggerboard = 6 * inch;
+	layout.span_daggerboard = 2.5 * foot;
+	layout.radial_distance_daggerboard = 3 * inch;
+
+	layout.length_hull = 3 * foot;
+	layout.diameter_hull = 4 * inch;
+
+	layout.rear_hull_distance_root_rudder = 3 * inch;
+	layout.rear_hull_distance_root_sail = 1.5 * foot;
+	layout.rear_hull_distance_root_daggerboard = 1.5 * foot;
+	return layout;
+}
+
+template <class T>
+struct diff_area {
+	Eigen::Vector3<T> body_position;
+	Eigen::Vector3<T> body_normal;
+	T area;
+};
+
+template <class T>
+struct sim_state {
+	Eigen::Vector3<T> position;
+	Eigen::Vector3<T> velocity;
+	Eigen::Quaternion<T> attitude;
+	Eigen::Vector3<T> angular_velocity;
+
+	T rudder_angle;
+	T daggerboard_angle;
+	T sail_angle;
+
+	craft_layout<T> layout;
+
+	std::vector<diff_area<T>> *hull_body_points;
+
+	T k;
+	T eps;
+	T g;
+
+	Eigen::Vector3<T> rear_of_craft() const;
+
+	sim_state<T> operator+(sim_deriv<T> deriv) const;
+};
+
+template <class T>
+Eigen::Vector3<T> sim_state<T>::rear_of_craft() const {
+	return position + attitude * Eigen::Vector3<T>{0, -layout.length_hull/2, 0};
+}
+
+template <class T>
+sim_state<T> sim_state<T>::operator+(sim_deriv<T> deriv) const
+{
+	auto qd = quaternion_derivative(attitude, deriv.angular_velocity);
+	Eigen::Quaternion<T> new_attitude(attitude.w() + qd.w(),
+		attitude.x() + qd.x(), attitude.y() + qd.y(),
+		attitude.z() + qd.z());
+	return { position + deriv.velocity, velocity + deriv.acceleration,
+		new_attitude.normalized(),
+		angular_velocity + deriv.angular_acceleration,
+		rudder_angle + deriv.rudder_angular_velocity,
+		daggerboard_angle + deriv.daggerboard_angular_velocity,
+		sail_angle + deriv.sail_angular_velocity, standard_layout<T>(),
+		hull_body_points, k, eps, g};
+}
+
+template <class T>
+sim_deriv<T> sim_deriv<T>::operator+(sim_deriv<T> o)
+{
+	return { velocity + o.velocity, acceleration + o.acceleration,
+		angular_velocity + o.angular_velocity,
+		angular_acceleration + o.angular_acceleration,
+		rudder_angular_velocity + o.rudder_angular_velocity,
+		daggerboard_angular_velocity + o.daggerboard_angular_velocity,
+		sail_angular_velocity + o.sail_angular_velocity };
+}
+
+template <class T>
+sim_deriv<T> sim_deriv<T>::operator*(T f)
+{
+	return { velocity * f, acceleration * f, angular_velocity * f,
+		angular_acceleration * f, rudder_angular_velocity * f,
+		daggerboard_angular_velocity * f, sail_angular_velocity * f };
+}
+
+template <class T>
+sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
+{
+	(void)time;
+	(void)state;
+
+	Eigen::Vector3<T> total_force = Eigen::Vector3<T>::Zero();
+	auto s_rear_com = Eigen::Vector3<T>{0, -state.layout.length_hull/2, 0};
+	auto rho = 1000.0f;
+
+	for (auto diff_area : *state.hull_body_points) {
+		auto s_p_com = diff_area.body_position + s_rear_com;
+		auto world_position = state.position + state.attitude * s_p_com;
+
+		Eigen::Vector2f wave_position{world_position.x(), 0};
+		auto wave_res = fifth_order_stokes_deep_water(
+			wave_position,
+			state.k,
+			state.eps,
+			state.g
+		);
+
+		auto depth = wave_res.height - world_position.z();
+
+		if (depth < 0) {
+			depth = 0;
+		}
+
+		auto pressure = rho * state.g * depth;
+
+		auto world_normal = state.attitude * diff_area.body_normal;
+
+		total_force -= world_normal * (pressure * diff_area.area);
+
+		// std::cout << total_force << std::endl;
+	}
+
+	// std::cout << "done?" << std::endl;
+
+	// exit(EXIT_FAILURE);
+
+	auto v = state.velocity.norm();
+	auto q = rho * v * v / 2;
+	auto Cd = 1.2f;
+	auto S = state.layout.length_hull * state.layout.diameter_hull;
+	auto drag = -state.velocity.normalized() * Cd * q * S;
+
+	total_force += drag;
+
+	auto m = 5; // kg
+	total_force += Eigen::Vector3<T>::UnitZ() * -state.g * m;
+
+	// std::cout << total_force << std::endl;
+
+	if (std::isnan(total_force.x()) || std::isnan(total_force.y()) || std::isnan(total_force.z())) {
+		exit(EXIT_FAILURE);
+	}
+
+	auto accel = total_force / m;
+	auto ang_accel = Eigen::Vector3<T>::Zero();
+	auto rudder_vel = 0.0f;
+	auto dagger_vel = 0.0f;
+	auto sail_vel = 0.0f;
+
+	return { state.velocity, accel, state.angular_velocity, ang_accel,
+		rudder_vel, dagger_vel, sail_vel };
+}
+
+template <class T>
+sim_state<T> default_sim_state() {
+	sim_state<T> sim_state;
+
+	sim_state.daggerboard_angle = 0;
+	sim_state.rudder_angle = 0;
+	sim_state.sail_angle = 0;
+
+	sim_state.layout = standard_layout<T>();
+
+	sim_state.position = Eigen::Vector3<T>{0, 0, 1};
+	sim_state.velocity = Eigen::Vector3<T>::Zero();
+
+	sim_state.attitude = Eigen::AngleAxis<T>(0.0, Eigen::Vector3<T>::UnitX());
+	sim_state.angular_velocity = Eigen::Vector3<T>::Zero();
+
+
+	T lamb = 130.0f;
+	T H = 18.0f;
+	T k = 2 * M_PI / lamb;
+	T eps = k * H / 2;
+	T g = 9.81;
+
+	sim_state.k = k;
+	sim_state.eps = eps;
+	sim_state.g = g;
+
+	return sim_state;
+}
+
+template <class T>
+void gen_hull_body_points(
+	std::vector<diff_area<T>> &hull_body_points,
+	craft_layout<T> layout
+) {
+	auto L = layout.length_hull;
+	auto D = layout.diameter_hull;
+
+	T side_area = M_PI * D * L;
+	T circle_area = M_PI * D * D / 4;
+
+	auto decimate = 2;
+
+	auto div_circle = 6 / decimate;
+	T circle_element_length = 1.0 / div_circle;
+
+	std::vector<diff_area<T>> circle_side_areas;
+
+	for (int x = 0; x < div_circle; x++) {
+		for (int y = 0; y < div_circle; y++) {
+			T xp = circle_element_length / 2 + x * circle_element_length;
+			xp = xp * 2 - 1;
+			T yp = circle_element_length / 2 + y * circle_element_length;
+			yp = yp * 2 - 1;
+
+			if (xp * xp + yp * yp > 1) {
+				continue;
+			}
+
+			diff_area<T> thisn;
+			thisn.body_normal = Eigen::Vector3<T>{0, -1, 0};
+			thisn.body_position = Eigen::Vector3<T>{xp * D/2, 0, yp * D/2};
+			circle_side_areas.push_back(thisn);
+		}
+	}
+
+	auto each_area = circle_area / circle_side_areas.size();
+
+	for (auto& a : circle_side_areas) {
+		a.area = each_area;
+	}
+
+	for (auto a : circle_side_areas) {
+		hull_body_points.push_back(a);
+		auto front_a = a;
+		front_a.body_normal.y() = 1;
+		front_a.body_position.y() = L;
+		hull_body_points.push_back(front_a);
+	}
+
+	auto div_side_ang = 10 / decimate;
+	auto div_side_length = 20 / decimate;
+
+	std::vector<diff_area<T>> side_ones;
+
+	for (int t = 0; t < div_side_ang; t++) {
+		for (int l = 0; l < div_side_length; l++) {
+			T theta = 2 * M_PI * t / div_side_ang;
+			T x = std::sin(theta) * D / 2;
+			T z = std::cos(theta) * D / 2;
+			T dl = L / div_side_length;
+			T y = dl / 2 + dl * l;
+
+			Eigen::Vector3<T> n{x, 0, z};
+			n = n.normalized();
+
+			diff_area<T> thisn;
+			thisn.body_position = {x, y, z};
+			thisn.body_normal = n;
+			side_ones.push_back(thisn);
+		}
+	}
+
+	auto side_each_area = side_area / side_ones.size();
+
+	for (auto& a : side_ones) {
+		a.area = side_each_area;
+	}
+
+	for (auto a : side_ones) {
+		hull_body_points.push_back(a);
+	}
+
+	// for (auto a : hull_body_points) {
+	// 	std::cout << a.body_position.x() << "," << a.body_position.y() <<
+	// 		"," << a.body_position.z() << std::endl;
+	// }
+}
+
+#endif
