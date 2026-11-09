@@ -2,3 +2,4 @@ sim
 build/
 .DS_Store
 emcc-build/
+.idea/
