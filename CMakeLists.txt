@@ -12,5 +12,9 @@ find_package(OpenGL COMPONENTS OpenGL GLES2)
 add_executable(sim src/main.cpp src/models.cpp src/render.cpp)
 target_include_directories(sim PRIVATE include)
 target_link_libraries(sim PRIVATE SDL3::SDL3 Eigen3::Eigen)
-target_compile_options(sim PRIVATE -Wall -Wextra -Wpedantic -Werror)
+target_compile_options(sim PRIVATE 
+    -Wall -Wextra -Wpedantic -Werror 
+    -O3 
+    -sSTRICT
+    -flto)
 set(CMAKE_EXECUTABLE_SUFFIX ".html")
