@@ -4,7 +4,8 @@
 #define SDL_MAIN_USE_CALLBACKS
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
-#include <SDL3/SDL_opengl.h>
+
+#include <SDL3/SDL_opengles2.h>
 
 #include <Eigen/Core>
 #include <Eigen/Geometry>
@@ -32,7 +33,14 @@ struct app_state {
 	SNT sim_time;
 	sim_state<SNT> state;
 	SNT h;
+
+	GLuint program;
+	GLuint vbo_;
 };
+
+static bool glInit(app_state *as);
+static void glRender(app_state *as);
+static void glQuit(app_state *as);
 
 // This will be called once before anything else. argc/argv work
 // like they always do. If this returns SDL_APP_CONTINUE, the app runs.
@@ -134,6 +142,12 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 
 	*appstate = state;
 
+	if (!glInit(state)) {
+		SDL_LogCritical(SDL_LOG_CATEGORY_APPLICATION,
+			"Failed to initialize OpenGL stuff!\n");
+		return SDL_APP_FAILURE;
+	}
+
 	return SDL_APP_CONTINUE;
 }
 
@@ -143,18 +157,133 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 {
 	const auto as = static_cast<app_state *>(appstate);
 
-	glClearColor(1.0f, 0.2f, 0.3f, 1.0f);
-	glCullFace(GL_BACK);
-	glEnable(GL_CULL_FACE);
-	glEnable(GL_DEPTH_TEST);
+	glRender(as);
 
-	glClear(GL_COLOR_BUFFER_BIT);
-
-	std::cout << "Frame!" << SDL_GetTicks() << "\n";
+	// std::cout << "Frame!" << SDL_GetTicks() << "\n";
 
 	SDL_GL_SwapWindow(as->window);
 
 	return SDL_APP_CONTINUE;
+}
+
+GLchar vertex_source[] = "attribute vec2 v2VertexPos2D;"
+			 "void main() {"
+			 "    gl_Position = vec4(v2VertexPos2D, 0.0, 1.0);"
+			 "}";
+
+GLchar fragment_source[] = "precision mediump float;"
+			   // "vec4 fragColor;"
+			   "void main() {"
+			   "    gl_FragColor = vec4(1, 1, 1, 1);"
+			   "}";
+
+bool load_shader(GLuint &ui_shader, GLchar shader[], GLenum shader_type)
+{
+	ui_shader = glCreateShader(shader_type);
+	glShaderSource(ui_shader, 1, &shader, NULL);
+	glCompileShader(ui_shader);
+
+	GLint ret;
+	glGetShaderiv(ui_shader, GL_COMPILE_STATUS, &ret);
+
+	if (ret != GL_FALSE) {
+		return true;
+	}
+
+	constexpr auto log_size = 1024;
+	GLchar log[log_size] = { 0 };
+	int32_t len = 0;
+	glGetShaderInfoLog(ui_shader, log_size, &len, log);
+	SDL_LogCritical(SDL_LOG_CATEGORY_APPLICATION,
+		"Failed to compile shader: %i, %s\n", shader_type, log);
+	glDeleteShader(ui_shader);
+
+	return false;
+}
+
+bool glInit(app_state *as)
+{
+	(void)as;
+	glClearColor(1.0f, 0.2f, 0.3f, 1.0f);
+	glCullFace(GL_BACK);
+	glEnable(GL_CULL_FACE);
+	glEnable(GL_DEPTH_TEST);
+	glDisable(GL_STENCIL_TEST);
+
+	GLuint vertex = 0;
+	GLuint fragment = 0;
+
+	if (!load_shader(vertex, vertex_source, GL_VERTEX_SHADER)) {
+		SDL_LogCritical(SDL_LOG_CATEGORY_APPLICATION,
+			"Failed to compile vertex shader!\n");
+		return false;
+	}
+
+	if (!load_shader(fragment, fragment_source, GL_FRAGMENT_SHADER)) {
+		SDL_LogCritical(SDL_LOG_CATEGORY_APPLICATION,
+			"Failed to compile fragment shader!\n");
+		return false;
+	}
+
+	GLuint program = glCreateProgram();
+
+	if (!program) {
+		SDL_LogCritical(SDL_LOG_CATEGORY_APPLICATION,
+			"Failed to create OpenGL program!\n");
+		return false;
+	}
+
+	glAttachShader(program, vertex);
+	glAttachShader(program, fragment);
+	glLinkProgram(program);
+
+	GLint program_link_success = 0;
+	glGetProgramiv(program, GL_LINK_STATUS, &program_link_success);
+
+	if (program_link_success == GL_FALSE) {
+		constexpr auto log_size = 1024;
+		GLchar log[log_size] = { 0 };
+		int32_t len = 0;
+		glGetProgramInfoLog(program, log_size, &len, log);
+		SDL_LogCritical(SDL_LOG_CATEGORY_APPLICATION,
+			"Failed to link program: %s\n", log);
+
+		return false;
+	}
+
+	glDeleteShader(vertex);
+	glDeleteShader(fragment);
+
+	as->program = program;
+
+	GLfloat vertexData[] = { -0.5f, -0.5f, 0.5f, -0.5f, 0.0f, 0.5f };
+
+	glGenBuffers(1, &as->vbo_);
+	glBindBuffer(GL_ARRAY_BUFFER, as->vbo_);
+	glBufferData(GL_ARRAY_BUFFER, sizeof(vertexData), vertexData,
+		GL_STATIC_DRAW);
+
+	glVertexAttribPointer(
+		0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(GLfloat), NULL);
+	glEnableVertexAttribArray(0);
+
+	glUseProgram(as->program);
+
+	return true;
+}
+
+void glRender(app_state *as)
+{
+	(void)as;
+	glClear(GL_COLOR_BUFFER_BIT);
+
+	glDrawArrays(GL_TRIANGLES, 0, 3);
+}
+
+void glQuit(app_state *as)
+{
+	glDeleteBuffers(1, &as->vbo_);
+	glDeleteProgram(as->program);
 }
 
 // This will be called whenever an SDL event arrives. Your app should not call
@@ -167,6 +296,7 @@ SDL_AppResult SDL_AppEvent(void *appstate, SDL_Event *event)
 
 	switch (event->type) {
 	case SDL_EVENT_QUIT:
+		glQuit(a);
 		SDL_GL_DestroyContext(a->ctx);
 		SDL_DestroyWindow(a->window);
 		SDL_Quit();
