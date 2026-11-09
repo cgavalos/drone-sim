@@ -316,7 +316,7 @@ sim_state default_sim_state() {
 	sim_state.position = Eigen::Vector3f{0, 0, 1};
 	sim_state.velocity = Eigen::Vector3f::Zero();
 
-	sim_state.attitude = Eigen::AngleAxisf(0.1, Eigen::Vector3f::UnitX());
+	sim_state.attitude = Eigen::AngleAxisf(0.0, Eigen::Vector3f::UnitX());
 	sim_state.angular_velocity = Eigen::Vector3f::Zero();
 
 
@@ -913,6 +913,7 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 		auto res = rk4_step(compute_sim_deriv, as->sim_time, as->sim_state, as->h);
 		as->sim_time = res.t;
 		as->sim_state = res.y;
+		as->sim_state.attitude.normalize();
 		// std::cout << "Stepped! " << as->sim_time << "\n";
 	}
 
@@ -963,8 +964,13 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 	auto p = as->sim_state.position;
 	sprintf(pos, "Pos: <%.2f, %.2f, %.2f>", p.x(), p.y(), p.z());
 
+	char up[64] = {0};
+	auto upv = as->sim_state.attitude * Eigen::Vector3f::UnitZ();
+	sprintf(up, "Up vector: <%.2f, %.2f, %.2f>", upv.x(), upv.y(), upv.z());
+
 	SDL_RenderDebugText(as->renderer, 10, 10, fps);
-	SDL_RenderDebugText(as->renderer, 10, 40, pos);
+	SDL_RenderDebugText(as->renderer, 10, 25, pos);
+	SDL_RenderDebugText(as->renderer, 10, 40, up);
 
 	SDL_SetRenderDrawColor(as->renderer, 0, 0, 255, 255);
 
