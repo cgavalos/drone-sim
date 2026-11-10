@@ -39,7 +39,7 @@ struct app_state {
 };
 
 static bool glInit(app_state *as);
-static void glRender(app_state *as);
+static bool glRender(app_state *as);
 static void glQuit(app_state *as);
 
 // This will be called once before anything else. argc/argv work
@@ -157,7 +157,9 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 {
 	const auto as = static_cast<app_state *>(appstate);
 
-	glRender(as);
+	if (!glRender(as)) {
+		return SDL_APP_FAILURE;
+	}
 
 	// std::cout << "Frame!" << SDL_GetTicks() << "\n";
 
@@ -165,17 +167,6 @@ SDL_AppResult SDL_AppIterate(void *appstate)
 
 	return SDL_APP_CONTINUE;
 }
-
-GLchar vertex_source[] = "attribute vec2 v2VertexPos2D;"
-			 "void main() {"
-			 "    gl_Position = vec4(v2VertexPos2D, 0.0, 1.0);"
-			 "}";
-
-GLchar fragment_source[] = "precision mediump float;"
-			   // "vec4 fragColor;"
-			   "void main() {"
-			   "    gl_FragColor = vec4(1, 1, 1, 1);"
-			   "}";
 
 bool load_shader(GLuint &ui_shader, GLchar shader[], GLenum shader_type)
 {
@@ -200,6 +191,32 @@ bool load_shader(GLuint &ui_shader, GLchar shader[], GLenum shader_type)
 
 	return false;
 }
+
+GLchar vertex_source[] =
+	"uniform mat4 mvp;"
+	"attribute vec3 a_vertex;"
+	// "attribute vec3 a_normal;"
+	"attribute vec4 a_color;"
+	"varying vec4 v_color;"
+	"void main(void) {"
+	"    v_color = a_color;"
+	// "    vec4 tf = mvp * vec4(a_vertex, 1.0);"
+	"    gl_Position = mvp * vec4(a_vertex, 1.0);"
+	//"    gl_Position = tf;"
+	// "    gl_Position = vec4(tf.x / tf.w, tf.y / tf.w, -tf.z, 1.0);"
+	"}";
+
+GLchar fragment_source[] = "precision mediump float;"
+			   "varying vec4 v_color;"
+			   "void main(void) {"
+			   "    gl_FragColor = v_color;"
+			   "}";
+
+struct vertex_data {
+	GLfloat a_position[3];
+	GLfloat a_normal[3];
+	GLfloat a_color[4];
+};
 
 bool glInit(app_state *as)
 {
@@ -256,28 +273,112 @@ bool glInit(app_state *as)
 
 	as->program = program;
 
-	GLfloat vertexData[] = { -0.5f, -0.5f, 0.5f, -0.5f, 0.0f, 0.5f };
+	vertex_data v1 = { { -0.5f, 0.25f, -0.5f }, { 0, -1, 0 },
+		{ 1.0f, 1.0f, 1.0f, 1.0f } };
+	vertex_data v2 = { { 0.5f, 0.25f, -0.5f }, { 0, -1, 0 },
+		{ 1.0f, 1.0f, 1.0f, 1.0f } };
+	vertex_data v3 = { { 0.0f, 0.25f, 0.5f }, { 0, -1, 0 },
+		{ 1.0f, 1.0f, 1.0f, 1.0f } };
+	vertex_data v4 = { { 0, 0.5f, 0 }, { 0, -1, 0 },
+		{ 0.0f, 1.0f, 1.0f, 1.0f } };
+	vertex_data v5 = { { 1, 0.5f, 0 }, { 0, -1, 0 },
+		{ 0.0f, 1.0f, 1.0f, 1.0f } };
+	vertex_data v6 = { { 0.5, 0.5f, 1 }, { 0, -1, 0 },
+		{ 0.0f, 1.0f, 1.0f, 1.0f } };
+	vertex_data v7 = { { -1, -0.25f, -1 }, { 0, -1, 0 },
+		{ 1.0f, 0.0f, 1.0f, 1.0f } };
+	vertex_data v8 = { { 0, -0.25f, -1 }, { 0, -1, 0 },
+		{ 1.0f, 0.0f, 1.0f, 1.0f } };
+	vertex_data v9 = { { -0.5, -0.25f, 0 }, { 0, -1, 0 },
+		{ 1.0f, 0.0f, 1.0f, 1.0f } };
+
+	vertex_data vertexData[] = { v1, v2, v3, v4, v5, v6, v7, v8, v9 };
 
 	glGenBuffers(1, &as->vbo_);
 	glBindBuffer(GL_ARRAY_BUFFER, as->vbo_);
 	glBufferData(GL_ARRAY_BUFFER, sizeof(vertexData), vertexData,
 		GL_STATIC_DRAW);
 
-	glVertexAttribPointer(
-		0, 2, GL_FLOAT, GL_FALSE, 2 * sizeof(GLfloat), NULL);
+	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(vertex_data),
+		reinterpret_cast<void *>(offsetof(vertex_data, a_position)));
 	glEnableVertexAttribArray(0);
+	// glVertexAttribPointer(1, 3, GL_FLOAT, GL_TRUE, sizeof(vertex_data),
+	// 	reinterpret_cast<void *>(offsetof(vertex_data, a_normal)));
+	// glEnableVertexAttribArray(1);
+	glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(vertex_data),
+		reinterpret_cast<void *>(offsetof(vertex_data, a_color)));
+	glEnableVertexAttribArray(1);
 
 	glUseProgram(as->program);
 
 	return true;
 }
 
-void glRender(app_state *as)
+Eigen::Matrix4f trans(Eigen::Vector3f d)
+{
+	Eigen::Matrix4f trans;
+	trans << 1, 0, 0, d.x(), //
+		0, 1, 0, d.y(), //
+		0, 0, 1, d.z(), //
+		0, 0, 0, 1;
+	return trans;
+}
+
+Eigen::Matrix4f rot(float ang, Eigen::Vector3f axis)
+{
+	Eigen::Matrix3f mat = Eigen::AngleAxisf(ang, axis).matrix();
+	Eigen::Matrix4f ret;
+	ret << mat(0, 0), mat(0, 1), mat(0, 2), 0, //
+		mat(1, 0), mat(1, 1), mat(1, 2), 0, //
+		mat(2, 0), mat(2, 1), mat(2, 2), 0, //
+		0, 0, 0, 1;
+	return ret;
+}
+
+bool glRender(app_state *as)
 {
 	(void)as;
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
-	glDrawArrays(GL_TRIANGLES, 0, 3);
+	auto w = 640;
+	auto h = 480;
+
+	if (!SDL_GetWindowSize(as->window, &w, &h)) {
+		SDL_LogCritical(SDL_LOG_CATEGORY_APPLICATION,
+			"Failed to get window size!: %s\n", SDL_GetError());
+		return false;
+	}
+
+	auto t = SDL_GetTicks() / 1000.0f;
+	auto v = 2.0f;
+	auto o = 3.0f;
+	Eigen::Vector3f camera_position{ 0, -v * t, 0 };
+	// std::cout << camera_position << "\n";
+
+	auto aspect_ratio = static_cast<float>(w) / h;
+
+	Eigen::Matrix4f camera_to_projection;
+	camera_to_projection << 1, 0, 0, 0, //
+		0, 0, 1, 0, //
+		0, 1, 0, 0, //
+		0, 0, 0, 1;
+	Eigen::Matrix4f projection_to_clip =
+		simple_perspective(0.01, 100.0, 90.0, aspect_ratio);
+	// Screen?/Clip? <- Camera
+	Eigen::Matrix4f projection = projection_to_clip * camera_to_projection;
+	// Camera <- World
+	Eigen::Matrix4f view =
+		look_at({ 0, 1, 0 }, camera_position, Eigen::Vector3f::UnitZ());
+	// World <- Local
+	Eigen::Matrix4f model = rot(t * o, Eigen::Vector3f::UnitZ());
+	Eigen::Matrix4f mvp = projection * view * model;
+
+	auto loc = glGetUniformLocation(as->program, "mvp");
+	glUniformMatrix4fv(loc, 1, GL_FALSE, mvp.data());
+
+	glDrawArrays(GL_TRIANGLES, 0, 9);
+
+	return true;
 }
 
 void glQuit(app_state *as)

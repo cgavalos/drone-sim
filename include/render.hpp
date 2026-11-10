@@ -14,6 +14,9 @@ struct color {
 Eigen::Matrix4f perspective(
 	float n, float f, float l, float r, float t, float b);
 
+Eigen::Matrix4f simple_perspective(
+	float near, float far, float vfov, float aspect_ratio);
+
 Eigen::Matrix4f look_at(
 	Eigen::Vector3f at, Eigen::Vector3f from, Eigen::Vector3f up);
 

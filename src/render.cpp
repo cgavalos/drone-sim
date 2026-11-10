@@ -2,24 +2,32 @@
 
 #include <Eigen/Geometry>
 
-Eigen::Matrix4f perspective(
-	float n, float f, float l, float r, float t, float b)
+Eigen::Matrix4f perspective(float n, float f, float w, float h)
 {
 	Eigen::Matrix4f mat;
-	mat << 2 * n / (r - l), 0, (r + l) / (r - l), 0, //
-		0, 2 * n / (t - b), (t + b) / (t - b), 0, //
-		0, 0, -(f + n) / (f - n), -2 * f * n / (f - n), //
-		0, 0, -1, 0;
-	Eigen::Transform<float, 3, Eigen::Projective> ret(mat.transpose());
-	return ret.matrix();
+	mat << 2 * n / w, 0, 0, 0, //
+		0, 2 * n / h, 0, 0, //
+		0, 0, (f + n) / (f - n), -2 * f * n / (f - n), //
+		0, 0, 1, 0;
+	return mat;
+}
+
+Eigen::Matrix4f simple_perspective(
+	float near, float far, float vfov, float aspect_ratio)
+{
+	float tanv = std::tan(vfov * (M_PI / 180) / 2);
+	float h = 2 * near * tanv;
+	float w = 2 * near * aspect_ratio * tanv;
+
+	return perspective(near, far, w, h);
 }
 
 Eigen::Matrix4f look_at(
 	Eigen::Vector3f at, Eigen::Vector3f from, Eigen::Vector3f up)
 {
 	auto f = (at - from).normalized();
-	auto r = f.cross(up);
-	auto u = r.cross(f);
+	auto r = f.cross(up).normalized();
+	auto u = r.cross(f).normalized();
 
 	Eigen::Matrix4f camera_to_world;
 	camera_to_world << r.x(), f.x(), u.x(), 0, //
