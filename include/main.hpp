@@ -4,6 +4,13 @@
 #include <Eigen/Core>
 
 template <class T>
+Eigen::Quaternion<T> quat_add(Eigen::Quaternion<T> a, Eigen::Quaternion<T> b)
+{
+	return Eigen::Quaternion<T>{ a.w() + b.w(), a.x() + b.x(),
+		a.y() + b.y(), a.z() + b.z() };
+}
+
+template <class T>
 Eigen::Quaternion<T> quaternion_derivative(
 	Eigen::Quaternion<T> quat, Eigen::Vector3<T> omega)
 {
@@ -93,21 +100,32 @@ template <class T> struct diff_area {
 };
 
 template <class T> struct sim_state {
+	// Stored in inertial coordinates.
 	Eigen::Vector3<T> position;
+	// Stored in inertial coordinates.
 	Eigen::Vector3<T> velocity;
+	// This transforms craft coordinates to inertial.
 	Eigen::Quaternion<T> attitude;
+	// Stored in craft coordinates.
 	Eigen::Vector3<T> angular_velocity;
 
+	// Rotates around craft up axis. Positive is counter-clockwise.
 	T rudder_angle;
+	// Rotates around craft up axis. Positive is counter-clockwise.
 	T daggerboard_angle;
+	// Rotates around craft up axis. Positive is counter-clockwise.
 	T sail_angle;
 
 	craft_layout<T> layout;
 
+	// Hull points for numerical buoyancy calculation
 	std::vector<diff_area<T> > *hull_body_points;
 
+	// "Stokes wavelength": 2 * pi / wavelength
 	T k;
+	// "Stokes wave height": k * wave height / 2
 	T eps;
+	// Gravitational acceleration
 	T g;
 
 	Eigen::Vector3<T> rear_of_craft() const;
@@ -124,16 +142,14 @@ template <class T> Eigen::Vector3<T> sim_state<T>::rear_of_craft() const
 template <class T>
 sim_state<T> sim_state<T>::operator+(sim_deriv<T> deriv) const
 {
-	auto qd = quaternion_derivative(attitude, deriv.angular_velocity);
-	Eigen::Quaternion<T> new_attitude(attitude.w() + qd.w(),
-		attitude.x() + qd.x(), attitude.y() + qd.y(),
-		attitude.z() + qd.z());
 	return { position + deriv.velocity, velocity + deriv.acceleration,
-		new_attitude.normalized(),
+		quat_add(attitude,
+			quaternion_derivative(attitude, deriv.angular_velocity))
+			.normalized(),
 		angular_velocity + deriv.angular_acceleration,
 		rudder_angle + deriv.rudder_angular_velocity,
 		daggerboard_angle + deriv.daggerboard_angular_velocity,
-		sail_angle + deriv.sail_angular_velocity, standard_layout<T>(),
+		sail_angle + deriv.sail_angular_velocity, layout,
 		hull_body_points, k, eps, g };
 }
 
@@ -154,7 +170,19 @@ template <class T> sim_deriv<T> sim_deriv<T>::operator*(T f)
 		daggerboard_angular_velocity * f, sail_angular_velocity * f };
 }
 
-template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
+template <class T> struct step_minus_one {
+	Eigen::Vector3<T> inertial_forces;
+	Eigen::Vector3<T> craft_moments;
+
+	T rudder_angular_velocity;
+	T daggerboard_angular_velocity;
+	T sail_angular_velocity;
+
+	T mass;
+	Eigen::Matrix3<T> inertia;
+};
+
+template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 {
 	(void)time;
 	(void)state;
@@ -209,14 +237,42 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 		exit(EXIT_FAILURE);
 	}
 
-	auto accel = total_force / m;
-	auto ang_accel = Eigen::Vector3<T>::Zero();
-	auto rudder_vel = 0.0f;
-	auto dagger_vel = 0.0f;
-	auto sail_vel = 0.0f;
+	// Compute command velocities:
+
+	// Ultimate goal: Maintain stability, achieve goals
+	// TODO: Goal prioritization?
+	// What happens when we can achieve lift goal but not roll stability goal?
+	// E.g. Low speed, high wind. Sail can produce a bunch of lift (and thus
+	// moment) but the daggerboard and rudder cannot compensate.
+	// Deal with this later
+
+	// TODO: These are all zero, fill them!
+	step_minus_one<T> ret;
+	ret.inertial_forces = Eigen::Vector3<T>::Zero();
+	ret.craft_moments = Eigen::Vector3<T>::Zero();
+	ret.rudder_angular_velocity = 0;
+	ret.sail_angular_velocity = 0;
+	ret.daggerboard_angular_velocity = 0;
+
+	ret.mass = 1;
+	ret.inertia = Eigen::Matrix3<T>::Identity();
+	return ret;
+}
+
+template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
+{
+	const auto rhs = compute_rhs(time, state);
+
+	const auto accel = rhs.inertial_forces / rhs.mass;
+
+	const auto ang_accel = rhs.inertia.inverse() *
+		(-(state.angular_velocity.cross(
+			 rhs.inertia * state.angular_velocity)) +
+			rhs.craft_moments);
 
 	return { state.velocity, accel, state.angular_velocity, ang_accel,
-		rudder_vel, dagger_vel, sail_vel };
+		rhs.rudder_angular_velocity, rhs.dagger_angular_velocity,
+		rhs.sail_angular_velocity };
 }
 
 template <class T> sim_state<T> default_sim_state()
