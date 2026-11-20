@@ -15,6 +15,7 @@
 #include "main.hpp"
 #include "models.hpp"
 #include "render.hpp"
+#include "constants.hpp"
 
 // Simulation numeric type
 using SNT = float;
@@ -41,6 +42,61 @@ struct app_state {
 static bool glInit(app_state *as);
 static bool glRender(app_state *as);
 static void glQuit(app_state *as);
+
+template <class T> craft_layout<T> standard_layout()
+{
+	craft_layout<T> layout;
+	layout.chord_sail = 9 * inch;
+	layout.span_sail = 4 * foot;
+	layout.radial_distance_sail = 3 * inch;
+
+	layout.chord_rudder = 3 * inch;
+	layout.span_rudder = 1.25 * foot;
+	layout.radial_distance_rudder = 3 * inch;
+
+	layout.chord_daggerboard = 6 * inch;
+	layout.span_daggerboard = 2.5 * foot;
+	layout.radial_distance_daggerboard = 3 * inch;
+
+	layout.length_hull = 3 * foot;
+	layout.inner_diameter_hull = pvc_4in_schedule_40_inner_diameter;
+	layout.outer_diameter_hull = pvc_4in_schedule_40_outer_diameter;
+
+	layout.rear_hull_distance_root_rudder = 3 * inch;
+	layout.rear_hull_distance_root_sail = 1.5 * foot;
+	layout.rear_hull_distance_root_daggerboard = 1.5 * foot;
+	return layout;
+}
+
+template <class T> sim_state<T> default_sim_state()
+{
+	sim_state<T> sim_state;
+
+	sim_state.daggerboard_angle = 0;
+	sim_state.rudder_angle = 0;
+	sim_state.sail_angle = 0;
+
+	sim_state.layout = standard_layout<T>();
+
+	sim_state.position = Eigen::Vector3<T>{ 0, 0, 1 };
+	sim_state.velocity = Eigen::Vector3<T>::Zero();
+
+	sim_state.attitude =
+		Eigen::AngleAxis<T>(0.0, Eigen::Vector3<T>::UnitX());
+	sim_state.angular_velocity = Eigen::Vector3<T>::Zero();
+
+	T lamb = 130.0f;
+	T H = 18.0f;
+	T k = 2 * M_PI / lamb;
+	T eps = k * H / 2;
+	T g = 9.81;
+
+	sim_state.k = k;
+	sim_state.eps = eps;
+	sim_state.g = g;
+
+	return sim_state;
+}
 
 // This will be called once before anything else. argc/argv work
 // like they always do. If this returns SDL_APP_CONTINUE, the app runs.

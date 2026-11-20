@@ -84,8 +84,8 @@ void draw_craft(SDL_Renderer *renderer,
 	// draw hull
 	auto hull_transform =
 		Eigen::AngleAxisf(-M_PI_2, Eigen::Vector3f::UnitX()) *
-		Eigen::Scaling(Eigen::Vector3f{ layout.diameter_hull,
-			layout.diameter_hull, layout.length_hull }) *
+		Eigen::Scaling(Eigen::Vector3f{ layout.outer_diameter_hull,
+			layout.outer_diameter_hull, layout.length_hull }) *
 		Eigen::Translation3f(Eigen::Vector3f(0, 0, 0.5f));
 
 	draw_lines(renderer, cylinder_points, transformed_cylinder_points,

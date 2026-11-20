@@ -3,7 +3,7 @@
 
 #include <Eigen/Core>
 
-constexpr double water_density = 1000.0;
+constexpr double pi = M_PI;
 
 template <class T>
 Eigen::Quaternion<T> quat_add(Eigen::Quaternion<T> a, Eigen::Quaternion<T> b)
@@ -49,7 +49,11 @@ template <class T> struct sim_deriv {
 
 template <class T> struct craft_layout {
 	T length_hull;
-	T diameter_hull;
+	T inner_diameter_hull;
+	T outer_diameter_hull;
+	T density_hull_wall;
+
+	T density_hull_innards;
 
 	T chord_rudder;
 	T chord_daggerboard;
@@ -66,34 +70,12 @@ template <class T> struct craft_layout {
 	T radial_distance_rudder;
 	T radial_distance_daggerboard;
 	T radial_distance_sail;
+
+	T diameter_ballast;
+	T density_ballast;
+
+	T foil_section_area;
 };
-
-template <class T> craft_layout<T> standard_layout()
-{
-	T foot = 0.3048;
-	T inch = foot / 12;
-
-	craft_layout<T> layout;
-	layout.chord_sail = 9 * inch;
-	layout.span_sail = 4 * foot;
-	layout.radial_distance_sail = 3 * inch;
-
-	layout.chord_rudder = 3 * inch;
-	layout.span_rudder = 1.25 * foot;
-	layout.radial_distance_rudder = 3 * inch;
-
-	layout.chord_daggerboard = 6 * inch;
-	layout.span_daggerboard = 2.5 * foot;
-	layout.radial_distance_daggerboard = 3 * inch;
-
-	layout.length_hull = 3 * foot;
-	layout.diameter_hull = 4 * inch;
-
-	layout.rear_hull_distance_root_rudder = 3 * inch;
-	layout.rear_hull_distance_root_sail = 1.5 * foot;
-	layout.rear_hull_distance_root_daggerboard = 1.5 * foot;
-	return layout;
-}
 
 template <class T> struct diff_area {
 	Eigen::Vector3<T> body_position;
@@ -129,6 +111,8 @@ template <class T> struct sim_state {
 	T eps;
 	// Gravitational acceleration
 	T g;
+
+	T seawater_density;
 
 	Eigen::Vector3<T> rear_of_craft() const;
 
@@ -190,7 +174,7 @@ Eigen::Vector3<T> compute_numerical_buoyancy(sim_state<T> state)
 	Eigen::Vector3<T> total_force = Eigen::Vector3<T>::Zero();
 	auto s_rear_com =
 		Eigen::Vector3<T>{ 0, -state.layout.length_hull / 2, 0 };
-	auto rho = water_density;
+	auto rho = state.seawater_density;
 
 	for (auto diff_area : *state.hull_body_points) {
 		auto s_p_com = diff_area.body_position + s_rear_com;
@@ -221,7 +205,7 @@ Eigen::Vector3<T> compute_numerical_buoyancy(sim_state<T> state)
 template <class T> Eigen::Vector3<T> compute_hull_drag(sim_state<T> state)
 {
 	Eigen::Vector3<T> total_force = Eigen::Vector3<T>::Zero();
-	auto rho = water_density;
+	auto rho = state.seawater_density;
 	auto v = state.velocity.norm();
 	auto q = rho * v * v / 2;
 	auto Cd = 1.2f;
@@ -240,6 +224,34 @@ template <class T> void null_check(Eigen::Vector3<T> total_force)
 		std::isnan(total_force.z())) {
 		exit(EXIT_FAILURE);
 	}
+}
+
+// Given along axis of symmetry and off it.
+template <class T> struct hollow_cylinder_moi {
+	T along_axis;
+	T off_axis;
+};
+
+template <class T>
+T volume_hollow_cylinder(T inner_radius, T outer_radius, T length)
+{
+	return pi *
+		(outer_radius * outer_radius - inner_radius * inner_radius) *
+		length;
+}
+
+template <class T>
+hollow_cylinder_moi<T> moi_hollow_cylinder(
+	T mass, T inner_radius, T outer_radius, T length)
+{
+	const auto q2 =
+		outer_radius * outer_radius + inner_radius * inner_radius;
+	return { mass * (q2) / 2, mass * (3 * q2 + length * length) / 12 };
+}
+
+template <class T> T moi_spehere(T mass, T radius)
+{
+	return 2 * mass * radius * radius / 5;
 }
 
 template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
@@ -294,6 +306,27 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// Craft forces:
 	// Gravity
 
+	const auto &L = state.layout;
+
+	// Compute mass and com in body coordinates
+
+	// Hull components (innards and wall)
+	const auto mass_hull_outer =
+		volume_hollow_cylinder(L.inner_diameter_hull / 2,
+			L.outer_diameter_hull / 2, L.length_hull) *
+		L.density_hull_wall;
+	const auto mass_hull_inner = volume_hollow_cylinder(0,
+					     L.inner_diameter_hull / 2,
+					     L.length_hull) *
+		L.density_hull_innards;
+	const auto com_hull_inner_outer_rear_coords =
+		Eigen::Vector3<T>{ 0, L.length_hull / 2, 0 };
+
+	// Sail
+	// Need to convert area moment of inertia and area into 3d quantities
+
+	// Compute MOI
+
 	// Compute command velocities:
 
 	// Ultimate goal: Maintain stability, achieve goals
@@ -332,42 +365,12 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 		rhs.sail_angular_velocity };
 }
 
-template <class T> sim_state<T> default_sim_state()
-{
-	sim_state<T> sim_state;
-
-	sim_state.daggerboard_angle = 0;
-	sim_state.rudder_angle = 0;
-	sim_state.sail_angle = 0;
-
-	sim_state.layout = standard_layout<T>();
-
-	sim_state.position = Eigen::Vector3<T>{ 0, 0, 1 };
-	sim_state.velocity = Eigen::Vector3<T>::Zero();
-
-	sim_state.attitude =
-		Eigen::AngleAxis<T>(0.0, Eigen::Vector3<T>::UnitX());
-	sim_state.angular_velocity = Eigen::Vector3<T>::Zero();
-
-	T lamb = 130.0f;
-	T H = 18.0f;
-	T k = 2 * M_PI / lamb;
-	T eps = k * H / 2;
-	T g = 9.81;
-
-	sim_state.k = k;
-	sim_state.eps = eps;
-	sim_state.g = g;
-
-	return sim_state;
-}
-
 template <class T>
 void gen_hull_body_points(
 	std::vector<diff_area<T> > &hull_body_points, craft_layout<T> layout)
 {
 	auto L = layout.length_hull;
-	auto D = layout.diameter_hull;
+	auto D = layout.outer_diameter_hull;
 
 	T side_area = M_PI * D * L;
 	T circle_area = M_PI * D * D / 4;
