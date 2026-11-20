@@ -3,6 +3,8 @@
 
 #include <Eigen/Core>
 
+constexpr double water_density = 1000.0;
+
 template <class T>
 Eigen::Quaternion<T> quat_add(Eigen::Quaternion<T> a, Eigen::Quaternion<T> b)
 {
@@ -182,15 +184,13 @@ template <class T> struct step_minus_one {
 	Eigen::Matrix3<T> inertia;
 };
 
-template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
+template <class T>
+Eigen::Vector3<T> compute_numerical_buoyancy(sim_state<T> state)
 {
-	(void)time;
-	(void)state;
-
 	Eigen::Vector3<T> total_force = Eigen::Vector3<T>::Zero();
 	auto s_rear_com =
 		Eigen::Vector3<T>{ 0, -state.layout.length_hull / 2, 0 };
-	auto rho = 1000.0f;
+	auto rho = water_density;
 
 	for (auto diff_area : *state.hull_body_points) {
 		auto s_p_com = diff_area.body_position + s_rear_com;
@@ -215,10 +215,13 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 		// std::cout << total_force << std::endl;
 	}
 
-	// std::cout << "done?" << std::endl;
+	return total_force;
+}
 
-	// exit(EXIT_FAILURE);
-
+template <class T> Eigen::Vector3<T> compute_hull_drag(sim_state<T> state)
+{
+	Eigen::Vector3<T> total_force = Eigen::Vector3<T>::Zero();
+	auto rho = water_density;
 	auto v = state.velocity.norm();
 	auto q = rho * v * v / 2;
 	auto Cd = 1.2f;
@@ -229,13 +232,67 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 
 	auto m = 5; // kg
 	total_force += Eigen::Vector3<T>::UnitZ() * -state.g * m;
+}
 
-	// std::cout << total_force << std::endl;
-
+template <class T> void null_check(Eigen::Vector3<T> total_force)
+{
 	if (std::isnan(total_force.x()) || std::isnan(total_force.y()) ||
 		std::isnan(total_force.z())) {
 		exit(EXIT_FAILURE);
 	}
+}
+
+template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
+{
+	(void)time;
+	(void)state;
+
+	// Sources of forces:
+	// Sail
+	// Rudder
+	// Daggerboard
+	// Hull
+	// Craft
+
+	// Assumptions:
+	// Mass is constant
+	// Change in MOI due to control surface movement is so small as to be
+	// dynamically irrelevant for derivative purposes. MOI does change from
+	// time step to time step however.
+	// Control surfaces are kinematic parts of overall craft, mass, MOI subsumed
+	// Control surface velocities are small
+
+	// Control surface assumptions:
+	// Flow is treated as if it is planar over foil even if it isn't
+	// Rotation of control surfaces is considered dynamically irrelevant
+	// Even if a CS is moving like a helicopter blade, it won't be treated as
+	// such.
+
+	// Sail assumptions:
+	// Sail touches air alone
+
+	// Rudder assumptions:
+	// Rudder touches water alone
+
+	// Daggerboard assumptions:
+	// Daggerboard touches water alone
+
+	// Control surface forces: Lift, Drag, Moment due to fluid flow
+
+	// Hull assumptions:
+	// For the purposes of lift and drag, the hull is fully immersed in the
+	// water.
+	// Hull experiences only drag forces.
+	// Drag comes in two components, along-bow-axis and normal to along-bow-axis
+	// This is to allow us to use standard drag graphs of cylinders.
+	// For the purposes of buoyancy, the hull is treated normally.
+
+	// Hull forces:
+	// Buoyancy
+	// Drag
+
+	// Craft forces:
+	// Gravity
 
 	// Compute command velocities:
 
@@ -268,7 +325,7 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 	const auto ang_accel = rhs.inertia.inverse() *
 		(-(state.angular_velocity.cross(
 			 rhs.inertia * state.angular_velocity)) +
-			rhs.craft_moments);
+			rhs.craft_moments); // (10.10)
 
 	return { state.velocity, accel, state.angular_velocity, ang_accel,
 		rhs.rudder_angular_velocity, rhs.dagger_angular_velocity,
