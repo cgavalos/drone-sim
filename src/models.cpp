@@ -162,7 +162,8 @@ static double naca_0012[] = {
 	0.0012600,
 };
 
-std::vector<Eigen::Vector2d> foil_section() {
+std::vector<Eigen::Vector2d> foil_section()
+{
 	std::vector<Eigen::Vector2d> ret;
 	const auto n = sizeof(naca_0012) / sizeof(naca_0012[0]) / 2;
 
