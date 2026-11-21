@@ -17,4 +17,5 @@ target_compile_options(sim PRIVATE
     -O3 
     -sSTRICT
     -flto)
+target_compile_features(sim PUBLIC cxx_std_23)
 set(CMAKE_EXECUTABLE_SUFFIX ".html")
