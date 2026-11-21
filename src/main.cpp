@@ -405,6 +405,9 @@ bool glRender(app_state *as)
 		return false;
 	}
 
+	const auto deriv = compute_sim_deriv(1.234f, as->state);
+	(void)deriv;
+
 	auto t = SDL_GetTicks() / 1000.0f;
 	auto v = 2.0f;
 	auto o = 3.0f;
