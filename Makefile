@@ -16,3 +16,8 @@ server:
 
 clean:
 	rm -rf build
+
+test:
+	mkdir -p build
+	c++ src/test.cpp -Iinclude -o build/test
+	./build/test
