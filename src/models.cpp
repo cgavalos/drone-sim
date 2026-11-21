@@ -162,6 +162,17 @@ static double naca_0012[] = {
 	0.0012600,
 };
 
+std::vector<Eigen::Vector2d> foil_section() {
+	std::vector<Eigen::Vector2d> ret;
+	const auto n = sizeof(naca_0012) / sizeof(naca_0012[0]) / 2;
+
+	for (size_t i = 0; i < n; i++) {
+		ret.emplace_back(naca_0012[i * 2 + 0], naca_0012[i * 2 + 1]);
+	}
+
+	return ret;
+}
+
 std::vector<Eigen::Vector3f> make_foil(int divisor)
 {
 	std::vector<Eigen::Vector3f> ret;

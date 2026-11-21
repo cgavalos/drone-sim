@@ -12,4 +12,7 @@ std::vector<Eigen::Vector3f> make_foil(int divisor);
 // Makes unit cube
 std::vector<Eigen::Vector3f> make_cube();
 
+// Returns the top surface of the 0012 foil we have (maybe -H?)
+std::vector<Eigen::Vector2d> foil_section();
+
 #endif

@@ -3,6 +3,13 @@
 
 #include <Eigen/Core>
 
+// This shouldn't be here!
+// Simulation should receive precomputed MOI tensors that only need to be 
+// rotated, etc.
+// TODO: Profile and work on fastest way to get MOI information into sim.
+// I bet we'll remove this eventually.
+#include <models.hpp>
+
 constexpr double pi = M_PI;
 
 template <class T>
@@ -67,14 +74,18 @@ template <class T> struct craft_layout {
 	T rear_hull_distance_root_daggerboard;
 	T rear_hull_distance_root_sail;
 
+	// Positive
 	T radial_distance_rudder;
+	// Positive
 	T radial_distance_daggerboard;
+	// Positive
 	T radial_distance_sail;
 
 	T diameter_ballast;
 	T density_ballast;
 
 	T foil_section_area;
+	T density_foils;
 };
 
 template <class T> struct diff_area {
@@ -249,13 +260,122 @@ hollow_cylinder_moi<T> moi_hollow_cylinder(
 	return { mass * (q2) / 2, mass * (3 * q2 + length * length) / 12 };
 }
 
-template <class T> T moi_spehere(T mass, T radius)
+template <class T> T moi_sphere(T mass, T radius)
 {
 	return 2 * mass * radius * radius / 5;
 }
 
+// Computes the volume of a symmetric trapezoid.
+// (x1, y1), (x2, y2) defines one side of the trapezoid.
+// (x1, -y1), (x2, -y2) defines the other.
+// It is symmetric along the xz and xy plane.
+// It has a span along the z axis of b.
+template <class T>
+T symmetric_trapezoid_volume(T b, T x1, T x2, T y1, T y2) {
+	return b*(-x1*y1 - x1*y2 + x2*y1 + x2*y2);
+}
+
+template <class T>
+T symmetric_trapezoid_center_of_volume_x(T x1, T x2, T y1, T y2) {
+	return (2*x1*y1 + x1*y2 + x2*y1 + 2*x2*y2)/(3*(y1 + y2));
+}
+
+template <class T>
+Eigen::Matrix3<T> diag(Eigen::Vector3<T> v) {
+	Eigen::Matrix3<T> ret;
+	ret << v.x(), 0, 0,
+		   0, v.y(), 0,
+		   0, 0, v.z();
+	return ret;
+} 
+
+// Computes the AREA moment of inertia of a symmetric trapezoid.
+// MUST BE MULTIPLIED BY A DENSITY TO YIELD REAL MOI!!!!!!
+// (x1, y1), (x2, y2) defines one side of the trapezoid.
+// (x1, -y1), (x2, -y2) defines the other.
+// It is symmetric along the xz and xy plane.
+// It has a span along the z axis of b.
+template <class T>
+Eigen::Matrix3<T> symmetric_trapezoid_area_moi(T b, T x1, T x2, T y1, T y2)
+{
+	T Ixx = b*(b*b*(-x1*y1 - x1*y2 + x2*y1 + x2*y2) - 2*x1*y1*y1*y1 - 2*x1*y1*y1*y2 - 2*x1*y1*y2*y2 - 2*x1*y2*y2*y2 + 2*x2*y1*y1*y1 + 2*x2*y1*y1*y2 + 2*x2*y1*y2*y2 + 2*x2*y2*y2*y2)/12;
+    T Iyy = b*(b*b*(-x1*y1 - x1*y2 + x2*y1 + x2*y2) - 6*x1*x1*x1*y1 - 2*x1*x1*x1*y2 + 2*x1*x1*x2*y1 - 2*x1*x1*x2*y2 + 2*x1*x2*x2*y1 - 2*x1*x2*x2*y2 + 2*x2*x2*x2*y1 + 6*x2*x2*x2*y2)/12;
+    T Izz = b*(-3*x1*x1*x1*y1 - x1*x1*x1*y2 + x1*x1*x2*y1 - x1*x1*x2*y2 + x1*x2*x2*y1 - x1*x2*x2*y2 - x1*y1*y1*y1 - x1*y1*y1*y2 - x1*y1*y2*y2 - x1*y2*y2*y2 + x2*x2*x2*y1 + 3*x2*x2*x2*y2 + x2*y1*y1*y1 + x2*y1*y1*y2 + x2*y1*y2*y2 + x2*y2*y2*y2)/6;
+    
+	return diag({Ixx, Iyy, Izz});
+}
+
+template <class T>
+struct symmetric_foil_mat_props {
+	Eigen::Matrix3<T> Icom;
+	// Distance from leading edge to com.
+	// As foil is symmetric about two other planes, com is on chord at half 
+	// span.
+	T com;
+	T mass;
+};
+
+template <class T>
+Eigen::Matrix3<T> cross(Eigen::Vector3<T> v) {
+	Eigen::Matrix3<T> ret;
+	const auto x = v.x();
+	const auto y = v.y();
+	const auto z = v.z();
+	ret << 0, -z, y,
+	  	   z, 0, -x,
+		   -y, x, 0;
+	return ret;
+}
+
+// Returns material properties in FOIL FRAME.
+template <class T, class U>
+symmetric_foil_mat_props<T> compute_foil_mat_props(
+	std::vector<Eigen::Vector2<U>> const& profile,
+	T chord,
+	T span,
+	T density
+) {
+	Eigen::Matrix3<T> I_L;
+	T total_volume = 0;
+	T com = 0;
+
+	for (auto i = 0; i < profile.size() - 1; i++) {
+		const auto x1 = profile[i].x() * chord;
+		const auto x2 = profile[i + 1].x() * chord;
+		const auto y1 = profile[i].y() * chord;
+		const auto y2 = profile[i + 1].y() * chord;
+		I_L += symmetric_trapezoid_area_moi(span, x1, x2, y1, y2);
+		const auto V = symmetric_trapezoid_volume(span, x1, x2, y1, y2);
+		total_volume += V;
+		com += symmetric_trapezoid_center_of_volume_x(x2, x2, y1, y2) * V;
+	}
+
+	I_L *= density;
+	com /= total_volume;
+	const T m = total_volume * density;
+	const Eigen::Vector3<T> s_com_L{com, 0, 0};
+	
+	symmetric_foil_mat_props<T> ret;
+	ret.Icom = I_L - m * cross(s_com_L).transpose() * cross(s_com_L);
+	ret.com = com;
+	ret.mass = m;
+	return ret;
+}
+
+template <class T>
+Eigen::Matrix3<T> rotz(T angle) {
+	return Eigen::AngleAxis<T>(angle, Eigen::Vector3<T>::UnitZ());
+}
+
+template <class T>
+Eigen::Matrix3<T> huygens(Eigen::Matrix3<T> I_Bk, T m, Eigen::Vector3<T> s_Bk_R) {
+	return I_Bk + m * cross(s_Bk_R).transpose() * cross(s_Bk_R);
+}
+
 template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 {
+	using v3 = Eigen::Vector3<T>;
+	using m3 = Eigen::Matrix3<T>;
 	(void)time;
 	(void)state;
 
@@ -306,26 +426,118 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// Craft forces:
 	// Gravity
 
-	const auto &L = state.layout;
+	const craft_layout<T> &L = state.layout;
 
 	// Compute mass and com in body coordinates
 
-	// Hull components (innards and wall)
+	std::vector<Eigen::Vector2d> foil_profile = foil_section();
+
+	m3 foil_moi_frame_to_foil_frame;
+	foil_moi_frame_to_foil_frame << 0, 1, 0,
+									-1, 0, 0,
+									0, 0, 1;
+
+	// Sub bodies:
+	// Sail
+	const auto sail_props = compute_foil_mat_props(
+		foil_profile,
+		L.chord_sail,
+		L.span_sail, 
+		L.density_foils
+	);
+	const auto sail_frame_to_craft = rotz(state.sail_angle);
+	const auto s_SaiCOM_R_C = 
+		v3::UnitY() * L.rear_hull_distance_root_sail + 
+		v3::UnitZ() * (L.radial_distance_sail + L.span_sail / 2) + 
+		sail_frame_to_craft * v3::UnitY() * (L.chord_sail/4 - sail_props.com);
+	const auto sail_moi_frame_to_craft = sail_frame_to_craft * foil_moi_frame_to_foil_frame; // T^{CS}
+	const auto sail_moi_in_craft = sail_moi_frame_to_craft * sail_props.Icom * sail_moi_frame_to_craft.transpose();
+
+	// Rudder
+	const auto rudder_props = compute_foil_mat_props(
+		foil_profile,
+		L.chord_rudder,
+		L.span_rudder, 
+		L.density_foils
+	);
+	const auto rudder_frame_to_craft = rotz(state.rudder_angle);
+	const auto s_RudCOM_R_C = 
+		v3::UnitY() * L.rear_hull_distance_root_rudder + 
+		v3::UnitZ() * -(L.radial_distance_rudder + L.span_rudder / 2) + 
+		rudder_frame_to_craft * v3::UnitY() * (L.chord_rudder/4 - rudder_props.com);
+	const auto rudder_moi_frame_to_craft = rudder_frame_to_craft * foil_moi_frame_to_foil_frame;
+	const auto rudder_moi_in_craft = rudder_moi_frame_to_craft * rudder_props.Icom * rudder_moi_frame_to_craft.transpose();
+
+	// Daggerboard
+	const auto daggerboard_props = compute_foil_mat_props(
+		foil_profile,
+		L.chord_daggerboard,
+		L.span_daggerboard, 
+		L.density_foils
+	);
+	const auto daggerboard_frame_to_craft = rotz(state.daggerboard_angle);
+	const auto s_DagCOM_R_C = 
+		v3::UnitY() * L.rear_hull_distance_root_daggerboard + 
+		v3::UnitZ() * (L.radial_distance_daggerboard + L.span_daggerboard / 2) + 
+		daggerboard_frame_to_craft * v3::UnitY() * (L.chord_daggerboard/4 - daggerboard_props.com);
+	const auto daggerboard_moi_frame_to_craft = daggerboard_frame_to_craft * foil_moi_frame_to_foil_frame;
+	const auto daggerboard_moi_in_craft = daggerboard_moi_frame_to_craft * daggerboard_props.Icom * daggerboard_moi_frame_to_craft.transpose();
+
+	// Ballast
+	const auto br = L.diameter_ballast / 2.0;
+	const auto ballast_mass = L.density_ballast * 4.0 / 3.0 * pi * br * br * br; 
+	const auto ballast_moi = moi_sphere(ballast_mass, br);
+	const auto ballast_moi_craft = diag(v3::Unit() * ballast_moi);
+	v3 s_B_R_C{0, L.rear_hull_distance_root_daggerboard, -(L.radial_distance_daggerboard + L.span_daggerboard + L.diameter_ballast/2)};
+
+	// Hull wall
 	const auto mass_hull_outer =
 		volume_hollow_cylinder(L.inner_diameter_hull / 2,
 			L.outer_diameter_hull / 2, L.length_hull) *
 		L.density_hull_wall;
+	const auto moi_hull_outer = moi_hollow_cylinder(mass_hull_outer, 
+		L.inner_diameter_hull / 2, L.outer_diameter_hull / 2, L.length_hull);
+	const auto moi_hull_outer_craft = diag(
+		{moi_hull_outer.off_axis, moi_hull_outer.along_axis, moi_hull_outer.off_axis});
+		
+	// Hull Innards
 	const auto mass_hull_inner = volume_hollow_cylinder(0,
 					     L.inner_diameter_hull / 2,
 					     L.length_hull) *
 		L.density_hull_innards;
-	const auto com_hull_inner_outer_rear_coords =
-		Eigen::Vector3<T>{ 0, L.length_hull / 2, 0 };
+	const auto moi_hull_inner = moi_hollow_cylinder(mass_hull_outer, 
+		0, L.inner_diameter_hull / 2, L.length_hull);
+	const auto moi_hull_inner_craft = diag(
+		{moi_hull_inner.off_axis, moi_hull_inner.along_axis, moi_hull_inner.off_axis});
+		
+	const auto s_Hull_R_C = v3::UnitY() * L.length_hull / 2;
+	
+	const v3 s_HCOM_R_C{0, L.length_hull / 2.0, 0};
 
-	// Sail
-	// Need to convert area moment of inertia and area into 3d quantities
+	// Compute COM
+	// Rear point of craft is R
+	// COM is C
+	// Vector naming convention is s_point_P_relative_to_R_in_frame_F
+	v3 s_C_R_C;
 
-	// Compute MOI
+	s_C_R_C += s_HCOM_R_C * (mass_hull_inner + mass_hull_outer);
+	s_C_R_C += s_RudCOM_R_C * rudder_props.mass;
+	s_C_R_C += s_DagCOM_R_C * daggerboard_props.mass;
+	s_C_R_C += s_SaiCOM_R_C * sail_props.mass;
+	s_C_R_C += s_B_R_C * ballast_mass;
+	
+	const auto craft_mass = mass_hull_inner + mass_hull_outer + rudder_props.mass + 
+		daggerboard_props.mass + sail_props.mass + ballast_mass;
+	s_C_R_C /= craft_mass;
+
+	// Compute MOI about craft COM
+	m3 moi;
+	moi += huygens(moi_hull_inner_craft, mass_hull_inner, s_Hull_R_C - s_C_R_C);
+	moi += huygens(moi_hull_outer_craft, mass_hull_outer, s_Hull_R_C - s_C_R_C);
+	moi += huygens(rudder_moi_in_craft, rudder_props.mass, s_RudCOM_R_C - s_C_R_C);
+	moi += huygens(daggerboard_moi_in_craft, daggerboard_props.mass, s_DagCOM_R_C - s_C_R_C);
+	moi += huygens(sail_moi_in_craft, sail_props.mass, s_SaiCOM_R_C - s_C_R_C);
+	moi += huygens(ballast_moi_craft, ballast_mass, s_B_R_C - s_C_R_C);
 
 	// Compute command velocities:
 
@@ -344,8 +556,8 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	ret.sail_angular_velocity = 0;
 	ret.daggerboard_angular_velocity = 0;
 
-	ret.mass = 1;
-	ret.inertia = Eigen::Matrix3<T>::Identity();
+	ret.mass = craft_mass;
+	ret.inertia = moi;
 	return ret;
 }
 
