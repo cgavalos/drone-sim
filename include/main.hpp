@@ -9,9 +9,12 @@
 // TODO: Profile and work on fastest way to get MOI information into sim.
 // I bet we'll remove this eventually.
 #include "models.hpp"
+
 #include "stokes.hpp"
 #include "naca0012.hpp"
+#include "interpolation.hpp"
 
+#define PROGRAMMER_ERROR (assert(false))
 constexpr double pi = M_PI;
 
 template <class T>
@@ -413,6 +416,64 @@ template <class T> struct foil_contribution {
 	Eigen::Vector3<T> body_moment;
 };
 
+template <class T> T cd_smooth_cylinder_cross_flow(T re)
+{
+	std::array<T, 38> re_v{ 0.1, 0.2, 0.4, 0.6, 0.8, 1.0, 2.0, 4.0, 6.0,
+		8.0, 10.0, 20.0, 40.0, 60.0, 80.0, 100.0, 200.0, 400.0, 600.0,
+		800.0, 1000.0, 2000.0, 4000.0, 6000.0, 8000.0, 10000.0, 20000.0,
+		40000.0, 60000.0, 80000.0, 100000.0, 200000.0, 300000.0,
+		400000.0, 500000.0, 600000.0, 800000.0, 1000000.0 };
+	std::array<T, 38> cd_v{ 55.5, 32.459016393442624, 17.258064516129032,
+		12.741935483870968, 9.703703703703704, 8.592592592592592, 5.6,
+		3.9, 3.3666666666666667, 3.033333333333333, 2.8, 2.4,
+		2.2333333333333334, 2.066666666666667, 1.9384615384615385,
+		1.8615384615384616, 1.5538461538461539, 1.2153846153846155,
+		1.0461538461538462, 0.9461538461538461, 0.9076923076923077,
+		0.8384615384615385, 0.9230769230769231, 1.1692307692307693,
+		1.323076923076923, 1.3692307692307693, 1.2615384615384615,
+		1.0461538461538462, 1.0461538461538462, 1.1076923076923078,
+		1.1692307692307693, 1.2923076923076924, 1.0, 0.7083333333333334,
+		0.3125, 0.31875000000000003, 0.34375, 0.359375 };
+
+	re = std::clamp(re_v[0], re_v[re_v.back()]);
+
+	for (size_t i = 0; i < re_v.size() - 1; i++) {
+		if (re_v[i] <= re && re <= re_v[i + 1]) {
+			return linear(cd_v[i], cd_v[i + 1],
+				quality(std::log(re), std::log(re_v[i]),
+					std::log(re_v[i + 1])));
+		}
+	}
+
+	PROGRAMMER_ERROR;
+}
+
+template <class T> T cd_smooth_sphere_cross_flow(T re)
+{
+	std::array<T, 38> re_v{ 0.1, 0.4, 1.0, 4.0, 10.0, 40.0, 100.0, 400.0,
+		1000.0, 4000.0, 10000.0, 40000.0, 100000.0, 200000.0,
+		283076.92307692306, 316923.07692307694, 400000.0, 600000.0,
+		800000.0, 1000000.0 };
+	std::array<T, 38> cd_v{ 219.17808219178082, 58.5, 27.096774193548388,
+		8.444444444444445, 4.45, 1.803030303030303, 1.1363636363636362,
+		0.6583333333333333, 0.5135135135135135, 0.4, 0.4,
+		0.4972972972972973, 0.4648648648648649, 0.4,
+		0.34769230769230774, 0.15500000000000003, 0.08448979591836735,
+		0.08857142857142858, 0.11666666666666667, 0.13833333333333334 };
+
+	re = std::clamp(re, re_v[0], re_v[re_v.back()]);
+
+	for (size_t i = 0; i < re_v.size() - 1; i++) {
+		if (re_v[i] <= re && re <= re_v[i + 1]) {
+			return linear(cd_v[i], cd_v[i + 1],
+				quality(std::log(re), std::log(re_v[i]),
+					std::log(re_v[i + 1])));
+		}
+	}
+
+	PROGRAMMER_ERROR;
+}
+
 // Needs to be useful for all foils
 template <class T>
 foil_contribution<T> compute_foil_contribution(
@@ -705,6 +766,26 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 			state.dynamic_viscosity_seawater, L.chord_daggerboard,
 			L.span_daggerboard, *state.foil);
 
+	// Ballast Drag
+	const v3 s_B_C_C = s_B_R_C - s_C_R_C;
+	const v3 ballast_velocity_inertial = state.velocity +
+		state.attitude * (state.angular_velocity.cross(s_B_C_C));
+	const v3 relative_velocity_ballast_inertial =
+		water_velocity_inertial - ballast_velocity_inertial;
+	const T u_ballast = relative_velocity_ballast_inertial.norm();
+	const v3 ballast_drag_dir_inertial =
+		relative_velocity_ballast_inertial.normalized();
+
+	const T ballast_re = state.density_seawater * u_ballast *
+		L.diameter_ballast / state.dynamic_viscosity_seawater;
+	const T ballast_q = state.density_seawater * u_ballast * u_ballast / 2;
+
+	const T ballast_cd = cd_smooth_sphere_cross_flow(ballast_re);
+	const T ballast_area = pi * L.diameter_ballast * L.diameter_ballast / 4;
+
+	const v3 ballast_drag = ballast_q * ballast_area * ballast_cd *
+		ballast_drag_dir_inertial;
+
 	// Compute command velocities:
 
 	// Ultimate goal: Maintain stability, achieve goals
@@ -718,7 +799,7 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	step_minus_one<T> ret;
 	ret.inertial_forces = sail_contribution.inertial_force +
 		rudder_contribution.inertial_force +
-		daggerboard_contribution.inertial_force;
+		daggerboard_contribution.inertial_force + ballast_drag;
 	ret.craft_moments = sail_contribution.body_moment +
 		rudder_contribution.body_moment +
 		daggerboard_contribution.body_moment;

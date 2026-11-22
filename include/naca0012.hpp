@@ -4,12 +4,7 @@
 #include <algorithm>
 #include <array>
 
-// a   -   b
-// q->
-template <class T> T linear(T a, T b, T q)
-{
-	return a + (b - a) * q;
-}
+#include "interpolation.hpp"
 
 // c  -  d
 // |     |  ^
@@ -33,11 +28,6 @@ template <class T, class U, class L> L find_low(T val, U arr, L len)
 	}
 
 	return i;
-}
-
-template <class T> T quality(T v, T l, T h)
-{
-	return (v - l) / (h - l);
 }
 
 #define arr_sizeof(x) (sizeof(x) / sizeof(x[0]))
