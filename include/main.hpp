@@ -128,12 +128,18 @@ template <class T> struct sim_state {
 	T dynamic_viscosity_air;
 	T density_air;
 
-	T seawater_density;
+	T dynamic_viscosity_seawater;
+	T density_seawater;
 
 	/// @brief In radians. Refer to https://en.wikipedia.org/wiki/Wind_direction
 	T wind_direction;
 	/// @brief In m/s.
 	T wind_speed;
+
+	/// @brief In radians. Same convention as wind direction
+	T water_current_direction;
+	/// @brief In m/s.
+	T water_current_speed;
 
 	naca0012<T> *foil;
 
@@ -407,8 +413,85 @@ template <class T> struct foil_contribution {
 	Eigen::Vector3<T> body_moment;
 };
 
-template <class T> foil_contribution<T> compute_foil_contribution()
+// Needs to be useful for all foils
+template <class T>
+foil_contribution<T> compute_foil_contribution(
+	Eigen::Vector3<T> fluid_velocity_inertial,
+	Eigen::Matrix3<T> foil_frame_to_craft,
+	Eigen::Quaternion<T> craft_frame_to_inertial,
+	Eigen::Vector3<T> craft_inertial_velocity,
+	Eigen::Vector3<T> craft_angular_velocity_craft_frame,
+	Eigen::Vector3<T>
+		displacement_foil_force_center_rel_com_craft_coordinates,
+	T fluid_density, T fluid_dynamic_viscosity, T chord, T span,
+	naca0012<T> const &foil)
 {
+	using v3 = Eigen::Vector3<T>;
+	using m3 = Eigen::Matrix3<T>;
+
+	const m3 foil_frame_to_inertial =
+		craft_frame_to_inertial * foil_frame_to_craft;
+	const v3 foil_velocity_inertial = craft_inertial_velocity +
+		craft_frame_to_inertial *
+			(craft_angular_velocity_craft_frame.cross(
+				displacement_foil_force_center_rel_com_craft_coordinates));
+	const v3 relative_fluid_velocity_inertial =
+		fluid_velocity_inertial - foil_velocity_inertial;
+	const v3 fluid_velocity_foil_frame =
+		foil_frame_to_inertial.transpose() *
+		relative_fluid_velocity_inertial;
+	// ASSUMPTION: We only care about planar wind! This is WRONG!
+	const v3 planar_foil_fluid_vel{ fluid_velocity_foil_frame.x(),
+		fluid_velocity_foil_frame.y(), 0 };
+	const T u_fluid = planar_foil_fluid_vel.norm();
+
+	// https://en.wikipedia.org/wiki/Reynolds_number
+	const T re_foil =
+		fluid_density * u_fluid * chord / fluid_dynamic_viscosity;
+	// dot product of negative wind with forward foil vector
+	const T aoa_foil = std::acos(-planar_foil_fluid_vel.y());
+
+	const T cl_foil = foil.cl(aoa_foil, re_foil);
+	const T cd_foil = foil.cd(aoa_foil, re_foil);
+	const T cmc4_foil = foil.cmc4(aoa_foil, re_foil);
+
+	// How do we get lift and drag vectors?
+	// Drag is directly along wind direction.
+	// Lift is perpendicular. It's
+	const v3 drag_dir_air_planar = planar_foil_fluid_vel.normalized();
+	const v3 dd = drag_dir_air_planar;
+	const T foil_q = fluid_density * u_fluid * u_fluid / 2;
+	const v3 lift_dir_air_planar = dd.x() >= 0 ? v3{ -dd.y(), dd.x(), 0 } :
+						     v3{ dd.y(), -dd.x(), 0 };
+	const T foil_area = chord * span;
+
+	const v3 moment_dir = v3::UnitZ() * (dd.x() >= 0 ? -1 : 1);
+
+	const v3 lift_foil_frame =
+		cl_foil * foil_q * foil_area * lift_dir_air_planar;
+	const v3 drag_foil_frame =
+		cd_foil * foil_q * foil_area * drag_dir_air_planar;
+	const v3 moment_foil_frame =
+		cmc4_foil * foil_q * foil_area * chord * moment_dir;
+
+	const v3 lift_foil_inertial = foil_frame_to_inertial * lift_foil_frame;
+	const v3 drag_foil_inertial = foil_frame_to_inertial * drag_foil_frame;
+	const v3 moment_foil_inertial =
+		foil_frame_to_inertial * moment_foil_frame;
+
+	const v3 foil_force = lift_foil_inertial + drag_foil_inertial;
+	const v3 foil_moment =
+		craft_frame_to_inertial.inverse() * moment_foil_inertial +
+		displacement_foil_force_center_rel_com_craft_coordinates.cross(
+			craft_frame_to_inertial.inverse() *
+			lift_foil_inertial) +
+		displacement_foil_force_center_rel_com_craft_coordinates.cross(
+			craft_frame_to_inertial.inverse() * drag_foil_inertial);
+
+	foil_contribution<T> ret;
+	ret.inertial_force = foil_force;
+	ret.body_moment = foil_moment;
+	return ret;
 }
 
 template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
@@ -591,62 +674,41 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// Compute lift, drag, and moment for each foil.
 	const v3 wind_velocity_inertial =
 		rotz(-state.wind_direction) * -v3::UnitY() * state.wind_speed;
-	const m3 sail_frame_to_inertial = state.attitude * sail_frame_to_craft;
-	const v3 s_sail_com_craft = v3{ 0, L.rear_hull_distance_root_sail,
+	const v3 s_sail_cof_craft = v3{ 0, L.rear_hull_distance_root_sail,
 		L.radial_distance_sail + L.span_sail / 2 } -
 		s_C_R_C;
-	const v3 foil_velocity_inertial = state.velocity +
-		state.attitude *
-			(state.angular_velocity.cross(s_sail_com_craft));
-	const v3 relative_wind_velocity_inertial =
-		wind_velocity_inertial - foil_velocity_inertial;
-	const v3 wind_velocity_sail_frame = sail_frame_to_inertial.transpose() *
-		relative_wind_velocity_inertial;
-	// ASSUMPTION: We only care about planar wind! This is WRONG!
-	const v3 planar_sail_wind{ wind_velocity_sail_frame.x(),
-		wind_velocity_sail_frame.y(), 0 };
-	const T u_air = planar_sail_wind.norm();
+	const foil_contribution<T> sail_contribution =
+		compute_foil_contribution(wind_velocity_inertial,
+			sail_frame_to_craft, state.attitude, state.velocity,
+			state.angular_velocity, s_sail_cof_craft,
+			state.density_air, state.dynamic_viscosity_air,
+			L.chord_sail, L.span_sail, *state.foil);
 
-	// https://en.wikipedia.org/wiki/Reynolds_number
-	const T re_sail = state.density_air * u_air * L.chord_sail /
-		state.dynamic_viscosity_air;
-	// dot product of negative wind with forward foil vector
-	const T aoa_sail = std::acos(-planar_sail_wind.y());
+	const v3 water_velocity_inertial =
+		rotz(-state.water_current_direction) * -v3::UnitY() *
+		state.water_current_speed;
+	const v3 s_rudder_cof_craft = v3{ 0, L.rear_hull_distance_root_rudder,
+		-L.radial_distance_rudder - L.span_rudder / 2 } -
+		s_C_R_C;
+	const foil_contribution<T> rudder_contribution =
+		compute_foil_contribution(water_velocity_inertial,
+			rudder_frame_to_craft, state.attitude, state.velocity,
+			state.angular_velocity, s_rudder_cof_craft,
+			state.density_seawater,
+			state.dynamic_viscosity_seawater, L.chord_rudder,
+			L.span_rudder, *state.foil);
 
-	const T cl_sail = state.foil->cl(aoa_sail, re_sail);
-	const T cd_sail = state.foil->cd(aoa_sail, re_sail);
-	const T cmc4_sail = state.foil->cmc4(aoa_sail, re_sail);
-
-	// How do we get lift and drag vectors?
-	// Drag is directly along wind direction.
-	// Lift is perpendicular. It's
-	const v3 drag_dir_air_planar = planar_sail_wind.normalized();
-	const v3 dd = drag_dir_air_planar;
-	const T sail_q = state.density_air * u_air * u_air / 2;
-	const v3 lift_dir_air_planar = dd.x() >= 0 ? v3{ -dd.y(), dd.x(), 0 } :
-						     v3{ dd.y(), -dd.x(), 0 };
-	const T sail_area = L.chord_sail * L.span_sail;
-
-	const v3 moment_dir = v3::UnitZ() * (dd.x() >= 0 ? -1 : 1);
-
-	const v3 lift_sail_frame =
-		cl_sail * sail_q * sail_area * lift_dir_air_planar;
-	const v3 drag_sail_frame =
-		cd_sail * sail_q * sail_area * drag_dir_air_planar;
-	const v3 moment_sail_frame =
-		cmc4_sail * sail_q * sail_area * L.chord_sail * moment_dir;
-
-	const v3 lift_sail_inertial = sail_frame_to_inertial * lift_sail_frame;
-	const v3 drag_sail_inertial = sail_frame_to_inertial * drag_sail_frame;
-	const v3 moment_sail_inertial =
-		sail_frame_to_inertial * moment_sail_frame;
-
-	const v3 sail_force = lift_sail_inertial + drag_sail_inertial;
-	const v3 sail_moment = state.attitude.inverse() * moment_sail_inertial +
-		s_sail_com_craft.cross(
-			state.attitude.inverse() * lift_sail_inertial) +
-		s_sail_com_craft.cross(
-			state.attitude.inverse() * drag_sail_inertial);
+	const v3 s_daggerboard_cof_craft = v3{ 0,
+		L.rear_hull_distance_root_daggerboard,
+		-L.radial_distance_daggerboard - L.span_daggerboard / 2 } -
+		s_C_R_C;
+	const foil_contribution<T> daggerboard_contribution =
+		compute_foil_contribution(water_velocity_inertial,
+			daggerboard_frame_to_craft, state.attitude,
+			state.velocity, state.angular_velocity,
+			s_daggerboard_cof_craft, state.density_seawater,
+			state.dynamic_viscosity_seawater, L.chord_daggerboard,
+			L.span_daggerboard, *state.foil);
 
 	// Compute command velocities:
 
@@ -659,8 +721,12 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 
 	// TODO: These are all zero, fill them!
 	step_minus_one<T> ret;
-	ret.inertial_forces = sail_force;
-	ret.craft_moments = sail_moment;
+	ret.inertial_forces = sail_contribution.inertial_force +
+		rudder_contribution.inertial_force +
+		daggerboard_contribution.inertial_force;
+	ret.craft_moments = sail_contribution.body_moment +
+		rudder_contribution.body_moment +
+		daggerboard_contribution.body_moment;
 	ret.rudder_angular_velocity = 0;
 	ret.sail_angular_velocity = 0;
 	ret.daggerboard_angular_velocity = 0;
