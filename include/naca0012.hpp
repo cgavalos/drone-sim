@@ -306,11 +306,6 @@ template <class T> struct naca0012 {
 		const auto c = (*high_arr)[alpha_i];
 		const auto d = (*high_arr)[alpha_i + 1];
 
-		std::cout << alpha_v[alpha_i] << ", " << alpha << ", "
-			  << alpha_v[alpha_i + 1] << std::endl;
-		std::cout << c_ld_re_v[re_i] << ", " << re << ", "
-			  << c_ld_re_v[re_i + 1] << std::endl;
-
 		return bilinear(a, b, c, d, xq, yq);
 	}
 
@@ -346,11 +341,6 @@ template <class T> struct naca0012 {
 		const auto b = (*low_arr)[alpha_i + 1];
 		const auto c = (*high_arr)[alpha_i];
 		const auto d = (*high_arr)[alpha_i + 1];
-
-		std::cout << alpha_v[alpha_i] << ", " << alpha << ", "
-			  << alpha_v[alpha_i + 1] << std::endl;
-		std::cout << c_ld_re_v[re_i] << ", " << re << ", "
-			  << c_ld_re_v[re_i + 1] << std::endl;
 
 		return bilinear(a, b, c, d, xq, yq);
 	}
