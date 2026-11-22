@@ -274,7 +274,7 @@ template <class T> struct naca0012 {
 		360000, 700000, 1000000, 2000000, 5000000, 10000000 };
 	std::array<T, 3> c_m_re_v = { 360000, 500000, 700000 };
 
-	T cl(T alpha, T re)
+	T cl(T alpha, T re) const
 	{
 		std::array<std::array<T, 59> const *, 11> c_l_arr = {
 			&_c_l_re_10000, &_c_l_re_20000, &_c_l_re_40000,
@@ -309,7 +309,7 @@ template <class T> struct naca0012 {
 		return bilinear(a, b, c, d, xq, yq);
 	}
 
-	T cd(T alpha, T re)
+	T cd(T alpha, T re) const
 	{
 		std::array<std::array<T, 59> const *, 11> c_d_arr = {
 			&_c_d_re_10_000, &_c_d_re_20_000, &_c_d_re_40_000,
@@ -345,7 +345,7 @@ template <class T> struct naca0012 {
 		return bilinear(a, b, c, d, xq, yq);
 	}
 
-	T cmc4(T alpha, T re)
+	T cmc4(T alpha, T re) const
 	{
 		std::array<std::array<T, 41> const *, 3> c_m_arr = {
 			&_c_m_c_4_re_360000, &_c_m_c_4_re_500000,
