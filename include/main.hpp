@@ -416,6 +416,31 @@ template <class T> struct foil_contribution {
 	Eigen::Vector3<T> body_moment;
 };
 
+// Based on frontal area.
+// Valid for Re > 1e4
+template <class T> T cd_finite_cylinder_axial_flow(T L_D)
+{
+	std::array<T, 5> l_d_v{ 0.5, 1, 2, 4, 8 };
+	std::array<T, 5> c_d_v{ 1.1, 0.9, 0.9, 0.9, 1.0 };
+	L_D = std::clamp(L_D, l_d_v.front(), l_d_v.back());
+
+	for (size_t i = 0; i < l_d_v.size() - 1; i++) {
+		if (l_d_v[i] <= L_D && L_D <= l_d_v[i + 1]) {
+			return linear(c_d_v[i], c_d_v[i + 1],
+				quality(L_D, l_d_v[i], l_d_v[i + 1]));
+		}
+	}
+
+	PROGRAMMER_ERROR;
+}
+
+// This is called "average" in the text
+// p.624 gives a table of representative drag coefficients for many shapes,
+// including finite cylinders. The finite values--for Re <~ 2e5 by the way--
+// decrease as the length to diameter ratio shrinks.
+// Our expected ratio ~3ft/4in ~= 9 if applied stupidly to the graph would
+// reduce the average drag--which fits the L/D_infinity -> 1.2 value--by a
+// factor of somethigng like 0.9/1.2 ~= 0.75
 template <class T> T cd_smooth_cylinder_cross_flow(T re)
 {
 	std::array<T, 38> re_v{ 0.1, 0.2, 0.4, 0.6, 0.8, 1.0, 2.0, 4.0, 6.0,
@@ -567,6 +592,7 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// Daggerboard
 	// Hull
 	// Craft
+	// Ballast
 
 	// Assumptions:
 	// Mass is constant
@@ -740,6 +766,7 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 			state.density_air, state.dynamic_viscosity_air,
 			L.chord_sail, L.span_sail, *state.foil);
 
+	// TODO: Have this water velocity vary and account for wave velocity!
 	const v3 water_velocity_inertial =
 		rotz(-state.water_current_direction) * -v3::UnitY() *
 		state.water_current_speed;
@@ -786,6 +813,60 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	const v3 ballast_drag = ballast_q * ballast_area * ballast_cd *
 		ballast_drag_dir_inertial;
 
+	const v3 ballast_moment =
+		s_B_C_C.cross(state.attitude.inverse() * ballast_drag);
+
+	// Gravity
+	const v3 weight = -craft_mass * state.g * v3::UnitZ();
+
+	// Hull drag:
+	// Two components:
+	// Along axis
+	// Off axis
+	const v3 relative_velocity_hull_inertial =
+		water_velocity_inertial - state.velocity;
+	const v3 relative_velocity_hull_craft =
+		state.attitude.inverse() * relative_velocity_hull_inertial;
+
+	const v3 along_axis_rel_vel_hull_craft{ 0,
+		relative_velocity_hull_craft.y(), 0 };
+	const T along_axis_u = along_axis_rel_vel_hull_craft.norm();
+	const v3 along_axis_dir = along_axis_rel_vel_hull_craft.normalized();
+
+	const v3 off_axis_rel_vel_hull_craft{ relative_velocity_hull_craft.x(),
+		0, relative_velocity_hull_craft.z() };
+	const T off_axis_u = off_axis_rel_vel_hull_craft.norm();
+	const v3 off_axis_dir = off_axis_rel_vel_hull_craft.normalized();
+
+	const T craft_frontal_area =
+		pi * L.outer_diameter_hull * L.outer_diameter_hull / 4;
+	const T L_D = L.length_hull / L.outer_diameter_hull;
+	const T cd_frontal = cd_finite_cylinder_axial_flow(L_D);
+	const T q_along =
+		state.density_seawater * along_axis_u * along_axis_u / 2;
+	const v3 drag_along_axis = state.attitude *
+		(cd_frontal * q_along * craft_frontal_area * along_axis_dir);
+
+	const T off_axis_re = state.density_seawater * off_axis_u *
+		L.outer_diameter_hull / state.dynamic_viscosity_seawater;
+	const T cd_off_axis = cd_smooth_sphere_cross_flow(off_axis_re);
+	const T q_off_axis =
+		state.density_seawater * off_axis_u * off_axis_u / 2;
+	const T craft_side_area = L.length_hull * L.outer_diameter_hull;
+	const v3 drag_off_axis = state.attitude *
+		(cd_off_axis * q_off_axis * craft_side_area * off_axis_dir);
+
+	// This is wrong as hell!
+	// I'm going to assume the off-axis contribution will be minimal in general
+	// due to buoyancy and keel effect of daggerboard and rudder.
+
+	// We can plot these quantities assumed to be small--sweep angle,
+	// off-plane wind, off-axis hull velocity, change in MOI/COM, etc.--and see
+	// how small they really are.
+
+	// Buoyancy applies to all bodies technically but we'll only compute it for
+	// hull, rudder, daggerboard, and ballast.
+
 	// Compute command velocities:
 
 	// Ultimate goal: Maintain stability, achieve goals
@@ -799,10 +880,11 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	step_minus_one<T> ret;
 	ret.inertial_forces = sail_contribution.inertial_force +
 		rudder_contribution.inertial_force +
-		daggerboard_contribution.inertial_force + ballast_drag;
+		daggerboard_contribution.inertial_force + ballast_drag +
+		weight + drag_along_axis + drag_off_axis;
 	ret.craft_moments = sail_contribution.body_moment +
 		rudder_contribution.body_moment +
-		daggerboard_contribution.body_moment;
+		daggerboard_contribution.body_moment + ballast_moment;
 	ret.rudder_angular_velocity = 0;
 	ret.sail_angular_velocity = 0;
 	ret.daggerboard_angular_velocity = 0;
