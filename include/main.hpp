@@ -499,7 +499,6 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	using v3 = Eigen::Vector3<T>;
 	using m3 = Eigen::Matrix3<T>;
 	(void)time;
-	(void)state;
 
 	// Sources of forces:
 	// Sail
@@ -643,33 +642,29 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// Rear point of craft is R
 	// COM is C
 	// Vector naming convention is s_point_P_relative_to_R_in_frame_F
-	v3 s_C_R_C;
-
-	s_C_R_C += s_HCOM_R_C * (mass_hull_inner + mass_hull_outer);
-	s_C_R_C += s_RudCOM_R_C * rudder_props.mass;
-	s_C_R_C += s_DagCOM_R_C * daggerboard_props.mass;
-	s_C_R_C += s_SaiCOM_R_C * sail_props.mass;
-	s_C_R_C += s_B_R_C * ballast_mass;
-
 	const T craft_mass = mass_hull_inner + mass_hull_outer +
 		rudder_props.mass + daggerboard_props.mass + sail_props.mass +
 		ballast_mass;
-	s_C_R_C /= craft_mass;
+	const v3 s_C_R_C = (s_HCOM_R_C * (mass_hull_inner + mass_hull_outer) +
+				   s_RudCOM_R_C * rudder_props.mass +
+				   s_DagCOM_R_C * daggerboard_props.mass +
+				   s_SaiCOM_R_C * sail_props.mass +
+				   s_B_R_C * ballast_mass) /
+		craft_mass;
 
 	// Compute MOI about craft COM
-	m3 moi;
-	moi += huygens(moi_hull_inner_craft, mass_hull_inner,
-		v3{ s_Hull_R_C - s_C_R_C });
-	moi += huygens(moi_hull_outer_craft, mass_hull_outer,
-		v3{ s_Hull_R_C - s_C_R_C });
-	moi += huygens(rudder_moi_in_craft, rudder_props.mass,
-		v3{ s_RudCOM_R_C - s_C_R_C });
-	moi += huygens(daggerboard_moi_in_craft, daggerboard_props.mass,
-		v3{ s_DagCOM_R_C - s_C_R_C });
-	moi += huygens(sail_moi_in_craft, sail_props.mass,
-		v3{ s_SaiCOM_R_C - s_C_R_C });
-	moi += huygens(
-		ballast_moi_craft, ballast_mass, v3{ s_B_R_C - s_C_R_C });
+	const m3 moi = huygens(moi_hull_inner_craft, mass_hull_inner,
+			       v3{ s_Hull_R_C - s_C_R_C }) +
+		huygens(moi_hull_outer_craft, mass_hull_outer,
+			v3{ s_Hull_R_C - s_C_R_C }) +
+		huygens(rudder_moi_in_craft, rudder_props.mass,
+			v3{ s_RudCOM_R_C - s_C_R_C }) +
+		huygens(daggerboard_moi_in_craft, daggerboard_props.mass,
+			v3{ s_DagCOM_R_C - s_C_R_C }) +
+		huygens(sail_moi_in_craft, sail_props.mass,
+			v3{ s_SaiCOM_R_C - s_C_R_C }) +
+		huygens(ballast_moi_craft, ballast_mass,
+			v3{ s_B_R_C - s_C_R_C });
 
 	// Compute lift, drag, and moment for each foil.
 	const v3 wind_velocity_inertial =
