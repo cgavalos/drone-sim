@@ -4,11 +4,21 @@
 
 #include "linalg.hpp"
 #include "naca0012.hpp"
+#include "cylinder_plane.hpp"
 
-template <class T> bool close(v3<T> a, v3<T> b)
+template <class T> bool close(v3<T> a, v3<T> b, T eps = 1e-6)
 {
-	T eps = 1e-6;
 	return (a - b).norm() < eps;
+}
+
+bool close(float a, float b, float eps = 1e-6f)
+{
+	return std::abs(b - a) < eps;
+}
+
+bool close(double a, double b, double eps = 1e-6)
+{
+	return std::abs(b - a) < eps;
 }
 
 void linalg_test()
@@ -568,8 +578,23 @@ void airfoil_test()
 	}
 }
 
+void cylinder_plane_test()
+{
+	const auto r1 = cylinder_plane_clip(0.3, 1.5015708039581805);
+	assert(close(r1.volume, 1.3854609469536734, 1e-8));
+	assert(close(r1.cov_x, 0.6382909037892871, 1e-8));
+	assert(close(r1.cov_y, 0.6063778128717292, 1e-8));
+
+	const auto r2 = cylinder_plane_clip(0.123456, 0.123456);
+	assert(close(r2.volume, 0.08026230478870633, 1e-8));
+	assert(close(r2.cov_x, 0.0, 1e-8));
+	assert(close(
+		r2.cov_y, 1 - 0.0743387358067234 / 0.08026230478870633, 1e-8));
+}
+
 int main(void)
 {
 	linalg_test();
 	airfoil_test();
+	cylinder_plane_test();
 }
