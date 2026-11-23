@@ -225,7 +225,7 @@ void airfoil_test()
 			5003001.223145648, 0.9906037826754908 };
 		const auto n = sizeof(arr) / sizeof(arr[0]) / 3;
 
-		for (auto i = 0; i < n; i++) {
+		for (size_t i = 0; i < n; i++) {
 			const auto alpha = arr[i * 3 + 0];
 			const auto re = arr[i * 3 + 1];
 			const auto expected = arr[i * 3 + 2];
@@ -389,7 +389,7 @@ void airfoil_test()
 			5003001.223145648, 1.3006201100291495 };
 		const auto n = sizeof(arr) / sizeof(arr[0]) / 3;
 
-		for (auto i = 0; i < n; i++) {
+		for (size_t i = 0; i < n; i++) {
 			const auto alpha = arr[i * 3 + 0];
 			const auto re = arr[i * 3 + 1];
 			const auto expected = arr[i * 3 + 2];
@@ -559,7 +559,7 @@ void airfoil_test()
 			5003001.223145648, -0.29047577130760993 };
 		const auto n = sizeof(arr) / sizeof(arr[0]) / 3;
 
-		for (auto i = 0; i < n; i++) {
+		for (size_t i = 0; i < n; i++) {
 			const auto alpha = arr[i * 3 + 0];
 			const auto re = arr[i * 3 + 1];
 			const auto expected = arr[i * 3 + 2];
@@ -592,9 +592,31 @@ void cylinder_plane_test()
 		r2.cov_y, 1 - 0.0743387358067234 / 0.08026230478870633, 1e-8));
 }
 
+void non_unit_cylinder_plane_test()
+{
+	const auto r = non_unit_cylinder_plane_clip(
+		0.0, 4.0, 36.0, 45.678 * M_PI / 180);
+	assert(close(r.volume, 226.1946710584651, 1e-8));
+	assert(close(r.cov_x, -8.97087566, 1e-8));
+	assert(close(r.cov_y, -0.05688618, 1e-8));
+
+	const auto r1 = non_unit_cylinder_plane_clip(
+		6.0, 4.0, 36.0, 45.678 * M_PI / 180);
+	assert(close(r1.volume, 334.10836575249584, 1e-8));
+	assert(close(r1.cov_x, -4.68653305, 1e-8));
+	assert(close(r1.cov_y, -0.03851251, 1e-8));
+
+	const auto r2 =
+		non_unit_cylinder_plane_clip(1.0, 4.0, 36.0, 89.9 * M_PI / 180);
+	assert(close(r2.volume, 363.9400754176244, 1e-8));
+	assert(close(r2.cov_x, -0.06458706, 1e-8));
+	assert(close(r2.cov_y, -0.34262177, 1e-8));
+}
+
 int main(void)
 {
 	linalg_test();
 	airfoil_test();
 	cylinder_plane_test();
+	non_unit_cylinder_plane_test();
 }

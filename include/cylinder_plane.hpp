@@ -95,4 +95,64 @@ cylinder_plane_clip_result<T> cylinder_plane_clip(T h1, T h2, T eps = 1e-6)
 	return ret;
 }
 
+/// @brief Returns cylinder-plane clip quantities in cylinder coordinates.
+/// Cylinder has given dimensions. X coordinate is along cylinder axis. Y is
+/// normal to cylinder axis with a positive dot product with the vertical.
+/// @tparam T Numeric type
+/// @param depth Depth of cylinder geometric center below surface. Positive
+/// numbers are below water's surface.
+/// @param diameter Diameter of cylinder
+/// @param length Length of cylinder
+/// @param off_vertical_angle Angle between cylinder axis and the vertical. Must
+/// be between 0 and pi/2 radians.
+/// @return Clipping results. Note that COV is in cylinder coordinates!
+template <class T>
+cylinder_plane_clip_result<T> non_unit_cylinder_plane_clip(
+	T depth, T diameter, T length, T off_vertical_angle)
+{
+	constexpr T pi = M_PI;
+	const T D = diameter;
+	const T L = length;
+	const T h = depth;
+	const T theta = off_vertical_angle;
+	// const T lb_sub = c + t([lb_len, 0]);
+	const T S = std::sin(theta);
+	const T C = std::cos(theta);
+	const T l_ent = (h - D / 2 * S) / C;
+	const T rb_len = std::clamp(l_ent, -L / 2, L / 2);
+	// const T rb_sub = c + t([rb_len, 0]);
+	// Hypothesis:
+	// Left bound of mixed region is right bound of submerged region
+	const T l_exit = (h + D / 2 * S) / C;
+	const T rb_mixed_len = std::clamp(l_exit, rb_len, L / 2);
+	// const T rb_mixed = c + t([rb_mixed_len, 0]);
+
+	const auto h_of_l_func = [S, C](T h_0, T l) {
+		return (h_0 - l * C) / S;
+	};
+
+	const T h2 = std::clamp(
+		(h_of_l_func(h, rb_len) + D / 2) * (2 / D), T(0), T(2));
+	const T h1 = std::clamp(
+		(h_of_l_func(h, rb_mixed_len) + D / 2) * (2 / D), T(0), T(2));
+
+	const cylinder_plane_clip_result<T> unit_result =
+		cylinder_plane_clip(h1, h2);
+
+	const T l_com =
+		rb_mixed_len + unit_result.cov_x * (rb_len - rb_mixed_len);
+	const T mid_y_pos_com = (unit_result.cov_y - 1) * D / 2;
+	const T V_mixed = (unit_result.volume / pi) * pi * (D / 2) * (D / 2) *
+		(rb_mixed_len - rb_len);
+
+	const T l_subm_com = (-L / 2 + rb_len) / 2;
+	const T subm_V = pi * (D / 2) * (D / 2) * (rb_len - (-L / 2));
+
+	cylinder_plane_clip_result<T> ret;
+	ret.volume = subm_V + V_mixed;
+	ret.cov_x = safe_div(l_subm_com * subm_V + l_com * V_mixed, ret.volume);
+	ret.cov_y = safe_div(mid_y_pos_com * V_mixed, ret.volume);
+	return ret;
+}
+
 #endif
