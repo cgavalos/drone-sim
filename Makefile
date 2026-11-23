@@ -19,5 +19,5 @@ clean:
 
 test:
 	mkdir -p build
-	c++ src/test.cpp -Iinclude -o build/test
+	c++ src/test.cpp -Iinclude -o build/test -Wall -Werror -Wextra -Wpedantic
 	./build/test
