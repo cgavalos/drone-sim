@@ -691,8 +691,8 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 
 	// Ballast
 	const T br = L.diameter_ballast / 2.0;
-	const T ballast_mass =
-		L.density_ballast * 4.0 / 3.0 * pi * br * br * br;
+	const T ballast_volume = 4.0 / 3.0 * pi * br * br * br;
+	const T ballast_mass = L.density_ballast * ballast_volume;
 	const T ballast_moi = moi_sphere(ballast_mass, br);
 	const m3 ballast_moi_craft =
 		diag(v3{ ballast_moi, ballast_moi, ballast_moi });
@@ -741,14 +741,15 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 		craft_mass;
 
 	// Compute MOI about craft COM
+	const v3 s_DagCOM_C_C = s_DagCOM_R_C - s_C_R_C;
+	const v3 s_RudCOM_C_C = s_RudCOM_R_C - s_C_R_C;
 	const m3 moi = huygens(moi_hull_inner_craft, mass_hull_inner,
 			       v3{ s_Hull_R_C - s_C_R_C }) +
 		huygens(moi_hull_outer_craft, mass_hull_outer,
 			v3{ s_Hull_R_C - s_C_R_C }) +
-		huygens(rudder_moi_in_craft, rudder_props.mass,
-			v3{ s_RudCOM_R_C - s_C_R_C }) +
+		huygens(rudder_moi_in_craft, rudder_props.mass, s_RudCOM_C_C) +
 		huygens(daggerboard_moi_in_craft, daggerboard_props.mass,
-			v3{ s_DagCOM_R_C - s_C_R_C }) +
+			s_DagCOM_C_C) +
 		huygens(sail_moi_in_craft, sail_props.mass,
 			v3{ s_SaiCOM_R_C - s_C_R_C }) +
 		huygens(ballast_moi_craft, ballast_mass,
@@ -868,6 +869,9 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// Buoyancy applies to all bodies technically but we'll only compute it for
 	// hull, rudder, daggerboard, and ballast.
 	// Hull
+	// NOTE!!!!!!!!!!!: Water normal varies and is dependent on the x,y position
+	// of the thing being measured! Ballast, hull, foils may not necessarily
+	// have the same normal!
 	const v3 water_normal = v3::UnitZ();
 	const T water_height_at_cylinder_center = 0;
 	const T cos_water_angle = water_normal.z(); // dot(water_normal, up)
@@ -898,6 +902,28 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 		(origin_buoyancy_force - state.position)
 			.cross(buoyancy_force_hull);
 
+	const v3 buoyancy_force_ballast = water_normal *
+		state.density_seawater * state.g * ballast_volume /
+		cos_water_angle;
+
+	const v3 buoyancy_moment_ballast = s_B_C_C.cross(
+		state.attitude.inverse() * buoyancy_force_ballast);
+
+	const T rudder_volume = rudder_props.mass / L.density_foils;
+	const v3 buoyancy_force_rudder = water_normal * state.density_seawater *
+		state.g * rudder_volume / cos_water_angle;
+
+	const v3 buoyancy_moment_rudder = s_RudCOM_C_C.cross(
+		state.attitude.inverse() * buoyancy_force_rudder);
+
+	const T daggerboard_volume = daggerboard_props.mass / L.density_foils;
+	const v3 buoyancy_force_daggerboard = water_normal *
+		state.density_seawater * state.g * daggerboard_volume /
+		cos_water_angle;
+
+	const v3 buoyancy_moment_daggerboard = s_DagCOM_C_C.cross(
+		state.attitude.inverse() * buoyancy_force_daggerboard);
+
 	// Compute command velocities:
 
 	// Ultimate goal: Maintain stability, achieve goals
@@ -912,11 +938,14 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	ret.inertial_forces = sail_contribution.inertial_force +
 		rudder_contribution.inertial_force +
 		daggerboard_contribution.inertial_force + ballast_drag +
-		weight + drag_along_axis + drag_off_axis + buoyancy_force_hull;
+		weight + drag_along_axis + drag_off_axis + buoyancy_force_hull +
+		buoyancy_force_ballast + buoyancy_force_rudder +
+		buoyancy_force_daggerboard;
 	ret.craft_moments = sail_contribution.body_moment +
 		rudder_contribution.body_moment +
 		daggerboard_contribution.body_moment + ballast_moment +
-		buoyancy_moment;
+		buoyancy_moment + buoyancy_moment_ballast +
+		buoyancy_moment_rudder + buoyancy_moment_daggerboard;
 	ret.rudder_angular_velocity = 0;
 	ret.sail_angular_velocity = 0;
 	ret.daggerboard_angular_velocity = 0;
