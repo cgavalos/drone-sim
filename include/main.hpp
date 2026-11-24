@@ -13,6 +13,7 @@
 #include "stokes.hpp"
 #include "naca0012.hpp"
 #include "interpolation.hpp"
+#include "cylinder_plane.hpp"
 
 #define PROGRAMMER_ERROR (assert(false))
 constexpr double pi = M_PI;
@@ -866,6 +867,36 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 
 	// Buoyancy applies to all bodies technically but we'll only compute it for
 	// hull, rudder, daggerboard, and ballast.
+	// Hull
+	const v3 water_normal = v3::UnitZ();
+	const T water_height_at_cylinder_center = 0;
+	const T cos_water_angle = water_normal.z(); // dot(water_normal, up)
+	const T clip_depth =
+		(water_height_at_cylinder_center - state.position.z()) *
+		cos_water_angle;
+
+	const v3 craft_forward = state.attitude * v3::UnitY();
+
+	const v3 cylinder_axis = craft_forward.dot(water_normal) < 0 ?
+		-craft_forward :
+		craft_forward;
+
+	const T off_vertical_angle = std::acos(cylinder_axis.dot(water_normal));
+	const cylinder_plane_clip_result<T> clip_res =
+		non_unit_cylinder_plane_clip(clip_depth, L.outer_diameter_hull,
+			L.length_hull, off_vertical_angle);
+
+	const v3 buoyancy_force_hull = water_normal * state.density_seawater *
+		state.g * clip_res.volume / cos_water_angle;
+
+	const v3 right = cylinder_axis.cross(water_normal);
+	const v3 com_up = right.cross(cylinder_axis);
+	const v3 origin_buoyancy_force = state.position +
+		cylinder_axis * clip_res.cov_x + com_up * clip_res.cov_y;
+
+	const v3 buoyancy_moment = state.attitude.inverse() *
+		(origin_buoyancy_force - state.position)
+			.cross(buoyancy_force_hull);
 
 	// Compute command velocities:
 
@@ -881,10 +912,11 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	ret.inertial_forces = sail_contribution.inertial_force +
 		rudder_contribution.inertial_force +
 		daggerboard_contribution.inertial_force + ballast_drag +
-		weight + drag_along_axis + drag_off_axis;
+		weight + drag_along_axis + drag_off_axis + buoyancy_force_hull;
 	ret.craft_moments = sail_contribution.body_moment +
 		rudder_contribution.body_moment +
-		daggerboard_contribution.body_moment + ballast_moment;
+		daggerboard_contribution.body_moment + ballast_moment +
+		buoyancy_moment;
 	ret.rudder_angular_velocity = 0;
 	ret.sail_angular_velocity = 0;
 	ret.daggerboard_angular_velocity = 0;
