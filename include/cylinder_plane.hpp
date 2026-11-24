@@ -22,6 +22,22 @@ template <class T> T safe_div(T num, T den)
 	return num / den;
 }
 
+/// @brief Threshold below which the clip is considered completely flat. Flat
+/// clip equations are used instead to avoid numeric instability.
+/// @tparam T Numeric type
+/// @return epsilon
+template <class T> T cylinder_plane_clip_eps();
+
+template <> float cylinder_plane_clip_eps()
+{
+	return 1e-2f;
+}
+
+template <> double cylinder_plane_clip_eps()
+{
+	return 1e-6;
+}
+
 /// @brief Returns cylinder-plane clip quantities. Cylinder has unit radius and
 /// length.
 /// 0 <= h1 <= h2 <= 2
@@ -32,7 +48,7 @@ template <class T> T safe_div(T num, T den)
 /// zero.
 /// @return Structure containing clipping results.
 template <class T>
-cylinder_plane_clip_result<T> cylinder_plane_clip(T h1, T h2, T eps = 1e-6)
+cylinder_plane_clip_result<T> cylinder_plane_clip(T h1, T h2, T eps)
 {
 	assert(0 <= h1);
 	assert(h1 <= h2);
@@ -45,7 +61,7 @@ cylinder_plane_clip_result<T> cylinder_plane_clip(T h1, T h2, T eps = 1e-6)
 	if (d < eps) {
 		cylinder_plane_clip_result<T> ret;
 		ret.volume = (h2 - 1) * Q1 + Q4 + pi / 2;
-		ret.cov_x = 0;
+		ret.cov_x = 0.5;
 		ret.cov_y = 1 - safe_div(2 * Q1 * Q1 * Q1 / 3, ret.volume);
 		return ret;
 	}
@@ -108,13 +124,32 @@ cylinder_plane_clip_result<T> cylinder_plane_clip(T h1, T h2, T eps = 1e-6)
 /// @return Clipping results. Note that COV is in cylinder coordinates!
 template <class T>
 cylinder_plane_clip_result<T> non_unit_cylinder_plane_clip(
-	T depth, T diameter, T length, T off_vertical_angle)
+	T depth, T diameter, T length, T off_vertical_angle, T eps)
 {
 	constexpr T pi = M_PI;
+
 	const T D = diameter;
 	const T L = length;
 	const T h = depth;
-	const T theta = off_vertical_angle;
+	const T theta = std::clamp(off_vertical_angle, T(0), pi / 2);
+
+	if (std::abs(theta - pi / 2) < 1e-3) {
+		// It's flat
+		const T real_h = D / 2 + depth;
+		const T h = std::clamp(real_h / D * 2, T(0), T(2));
+		const cylinder_plane_clip_result<T> unit_result =
+			cylinder_plane_clip(h, h, eps);
+
+		const T V_mixed =
+			(unit_result.volume / pi) * pi * D * D / 4 * L;
+		const T mid_y_pos_com = (unit_result.cov_y - 1) * D / 2;
+		cylinder_plane_clip_result<T> ret;
+		ret.volume = V_mixed;
+		ret.cov_x = 0;
+		ret.cov_y = safe_div(mid_y_pos_com * V_mixed, ret.volume);
+		return ret;
+	}
+
 	// const T lb_sub = c + t([lb_len, 0]);
 	const T S = std::sin(theta);
 	const T C = std::cos(theta);
@@ -137,7 +172,7 @@ cylinder_plane_clip_result<T> non_unit_cylinder_plane_clip(
 		(h_of_l_func(h, rb_mixed_len) + D / 2) * (2 / D), T(0), T(2));
 
 	const cylinder_plane_clip_result<T> unit_result =
-		cylinder_plane_clip(h1, h2);
+		cylinder_plane_clip(h1, h2, eps);
 
 	const T l_com =
 		rb_mixed_len + unit_result.cov_x * (rb_len - rb_mixed_len);

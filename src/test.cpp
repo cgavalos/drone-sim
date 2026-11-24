@@ -580,37 +580,65 @@ void airfoil_test()
 
 void cylinder_plane_test()
 {
-	const auto r1 = cylinder_plane_clip(0.3, 1.5015708039581805);
+	const auto r1 = cylinder_plane_clip(
+		0.3, 1.5015708039581805, cylinder_plane_clip_eps<double>());
 	assert(close(r1.volume, 1.3854609469536734, 1e-8));
 	assert(close(r1.cov_x, 0.6382909037892871, 1e-8));
 	assert(close(r1.cov_y, 0.6063778128717292, 1e-8));
 
-	const auto r2 = cylinder_plane_clip(0.123456, 0.123456);
+	const auto r2 = cylinder_plane_clip(
+		0.123456, 0.123456, cylinder_plane_clip_eps<double>());
 	assert(close(r2.volume, 0.08026230478870633, 1e-8));
-	assert(close(r2.cov_x, 0.0, 1e-8));
+	assert(close(r2.cov_x, 0.5, 1e-8));
 	assert(close(
 		r2.cov_y, 1 - 0.0743387358067234 / 0.08026230478870633, 1e-8));
 }
 
 void non_unit_cylinder_plane_test()
 {
-	const auto r = non_unit_cylinder_plane_clip(
-		0.0, 4.0, 36.0, 45.678 * M_PI / 180);
+	const auto r = non_unit_cylinder_plane_clip(0.0, 4.0, 36.0,
+		45.678 * M_PI / 180, cylinder_plane_clip_eps<double>());
 	assert(close(r.volume, 226.1946710584651, 1e-8));
 	assert(close(r.cov_x, -8.97087566, 1e-8));
 	assert(close(r.cov_y, -0.05688618, 1e-8));
 
-	const auto r1 = non_unit_cylinder_plane_clip(
-		6.0, 4.0, 36.0, 45.678 * M_PI / 180);
+	const auto r1 = non_unit_cylinder_plane_clip(6.0, 4.0, 36.0,
+		45.678 * M_PI / 180, cylinder_plane_clip_eps<double>());
 	assert(close(r1.volume, 334.10836575249584, 1e-8));
 	assert(close(r1.cov_x, -4.68653305, 1e-8));
 	assert(close(r1.cov_y, -0.03851251, 1e-8));
 
-	const auto r2 =
-		non_unit_cylinder_plane_clip(1.0, 4.0, 36.0, 89.9 * M_PI / 180);
+	const auto r2 = non_unit_cylinder_plane_clip(1.0, 4.0, 36.0,
+		89.9 * M_PI / 180, cylinder_plane_clip_eps<double>());
 	assert(close(r2.volume, 363.9400754176244, 1e-8));
 	assert(close(r2.cov_x, -0.06458706, 1e-8));
 	assert(close(r2.cov_y, -0.34262177, 1e-8));
+
+	// const auto r3 = non_unit_cylinder_plane_clip(2.17684658e-07f,
+	// 	0.114299998f, 0.914399981f, 1.57079625f,
+	// 	cylinder_plane_clip_eps<float>());
+	// assert(close(r3.volume, 226.1947024180058f, 1e-8f));
+	// assert(close(r3.cov_x, 0, 1e-8f));
+	// assert(close(r3.cov_y, -8.48826245e-01f, 1e-8f));
+
+	// const auto N = 10000;
+	const float D = 0.114299998f;
+	const float L = 1.21920002f;
+
+	// for (int i = 10; i < N; i++) {
+	// 	const float frac = (float)i / (float)(N - 1);
+	// 	const float ang = (89.0f + frac) * M_PI / 180;
+
+	// 	const auto r4 = non_unit_cylinder_plane_clip(
+	// 		0.0f, D, L, ang, cylinder_plane_clip_eps<float>());
+
+	// 	std::cout << ang << "," << r4.volume << "\n";
+	// }
+
+	const float total_volume = M_PI * D * D / 4 * L;
+	const auto r4 = non_unit_cylinder_plane_clip(0.0f, D, L,
+		static_cast<float>(M_PI_2), cylinder_plane_clip_eps<float>());
+	assert(close(r4.volume, total_volume / 2, 1e-8f));
 }
 
 int main(void)

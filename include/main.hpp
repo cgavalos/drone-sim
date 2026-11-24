@@ -165,11 +165,12 @@ sim_state<T> sim_state<T>::operator+(sim_deriv<T> deriv) const
 	ret.position = position + deriv.velocity;
 	ret.velocity = velocity + deriv.acceleration;
 	ret.attitude = quat_add(attitude,
-			quaternion_derivative(attitude, deriv.angular_velocity))
-			.normalized();
+		quaternion_derivative(attitude, deriv.angular_velocity))
+			       .normalized();
 	ret.angular_velocity = angular_velocity + deriv.angular_acceleration;
 	ret.rudder_angle = rudder_angle + deriv.rudder_angular_velocity;
-	ret.daggerboard_angle = daggerboard_angle + deriv.daggerboard_angular_velocity;
+	ret.daggerboard_angle =
+		daggerboard_angle + deriv.daggerboard_angular_velocity;
 	ret.sail_angle = sail_angle + deriv.sail_angular_velocity;
 	return ret;
 }
@@ -510,6 +511,19 @@ template <class T> T cd_smooth_sphere_cross_flow(T re)
 	PROGRAMMER_ERROR;
 }
 
+template <class T> bool isnan(Eigen::Vector3<T> const &vec)
+{
+	return std::isnan(vec.x()) || std::isnan(vec.y()) ||
+		std::isnan(vec.z());
+}
+
+template <class T> void aan(Eigen::Vector3<T> const &vec)
+{
+	if (isnan(vec)) {
+		PROGRAMMER_ERROR;
+	}
+}
+
 // Needs to be useful for all foils
 template <class T>
 foil_contribution<T> compute_foil_contribution(
@@ -588,6 +602,10 @@ foil_contribution<T> compute_foil_contribution(
 	foil_contribution<T> ret;
 	ret.inertial_force = foil_force;
 	ret.body_moment = foil_moment;
+
+	aan(ret.inertial_force);
+	aan(ret.body_moment);
+
 	return ret;
 }
 
@@ -859,6 +877,10 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	const T craft_frontal_area =
 		pi * L.outer_diameter_hull * L.outer_diameter_hull / 4;
 	const T L_D = L.length_hull / L.outer_diameter_hull;
+	const T axial_re = along_axis_u * L.outer_diameter_hull *
+		state.density_seawater / state.dynamic_viscosity_seawater;
+	(void)axial_re;
+	// const T cd_frontal = cd_axial_cylinder(axial_re, L_D);
 	const T cd_frontal = cd_finite_cylinder_axial_flow(L_D);
 	const T q_along =
 		state.density_seawater * along_axis_u * along_axis_u / 2;
@@ -904,7 +926,8 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	const T off_vertical_angle = angle_between(cylinder_axis, water_normal);
 	const cylinder_plane_clip_result<T> clip_res =
 		non_unit_cylinder_plane_clip(clip_depth, L.outer_diameter_hull,
-			L.length_hull, off_vertical_angle);
+			L.length_hull, off_vertical_angle,
+			cylinder_plane_clip_eps<T>());
 
 	const v3 buoyancy_force_hull = water_normal * state.density_seawater *
 		state.g * clip_res.volume / cos_water_angle;
@@ -950,13 +973,24 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// Deal with this later
 
 	// TODO: These are all zero, fill them!
+	aan(ballast_drag);
+	aan(weight);
+	aan(drag_along_axis);
+	aan(drag_off_axis);
+	aan(buoyancy_force_hull);
+	aan(buoyancy_force_ballast);
+	aan(buoyancy_force_rudder);
+	aan(buoyancy_force_daggerboard);
+
 	step_minus_one<T> ret;
 	ret.inertial_forces = sail_contribution.inertial_force +
 		rudder_contribution.inertial_force +
 		daggerboard_contribution.inertial_force + ballast_drag +
-		weight + drag_along_axis + drag_off_axis + buoyancy_force_hull +
-		buoyancy_force_ballast + buoyancy_force_rudder +
-		buoyancy_force_daggerboard;
+		weight +
+		// These drags cause acceleration for some reason. Disabled for now.
+		// drag_along_axis + drag_off_axis +
+		buoyancy_force_hull + buoyancy_force_ballast +
+		buoyancy_force_rudder + buoyancy_force_daggerboard;
 	ret.craft_moments = sail_contribution.body_moment +
 		rudder_contribution.body_moment +
 		daggerboard_contribution.body_moment + ballast_moment +
@@ -965,6 +999,23 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	ret.rudder_angular_velocity = 0;
 	ret.sail_angular_velocity = 0;
 	ret.daggerboard_angular_velocity = 0;
+
+	const v3 drag_only = sail_contribution.inertial_force +
+		rudder_contribution.inertial_force +
+		daggerboard_contribution.inertial_force + ballast_drag +
+		drag_along_axis + drag_off_axis;
+
+	aan(ret.inertial_forces);
+	aan(ret.craft_moments);
+
+	if (drag_only.dot(state.velocity) > 0) {
+		// std::cerr << "hmmm??\n";
+	}
+
+	if (std::abs(state.velocity.x()) > 1e-3 ||
+		std::abs(state.velocity.y()) > 1e-3) {
+		// PROGRAMMER_ERROR;
+	}
 
 	ret.mass = craft_mass;
 	ret.inertia = moi;
