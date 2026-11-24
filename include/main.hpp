@@ -541,12 +541,13 @@ foil_contribution<T> compute_foil_contribution(
 	const v3 planar_foil_fluid_vel{ fluid_velocity_foil_frame.x(),
 		fluid_velocity_foil_frame.y(), 0 };
 	const T u_fluid = planar_foil_fluid_vel.norm();
+	const v3 drag_dir_air_planar = planar_foil_fluid_vel.normalized();
 
 	// https://en.wikipedia.org/wiki/Reynolds_number
 	const T re_foil =
 		fluid_density * u_fluid * chord / fluid_dynamic_viscosity;
 	// dot product of negative wind with forward foil vector
-	const T aoa_foil = std::acos(-planar_foil_fluid_vel.y());
+	const T aoa_foil = std::acos(-drag_dir_air_planar.y());
 
 	const T cl_foil = foil.cl(aoa_foil, re_foil);
 	const T cd_foil = foil.cd(aoa_foil, re_foil);
@@ -555,7 +556,6 @@ foil_contribution<T> compute_foil_contribution(
 	// How do we get lift and drag vectors?
 	// Drag is directly along wind direction.
 	// Lift is perpendicular. It's
-	const v3 drag_dir_air_planar = planar_foil_fluid_vel.normalized();
 	const v3 dd = drag_dir_air_planar;
 	const T foil_q = fluid_density * u_fluid * u_fluid / 2;
 	const v3 lift_dir_air_planar = dd.x() >= 0 ? v3{ -dd.y(), dd.x(), 0 } :
