@@ -91,7 +91,6 @@ template <class T> struct craft_layout {
 	T diameter_ballast;
 	T density_ballast;
 
-	T foil_section_area;
 	T density_foils;
 };
 
