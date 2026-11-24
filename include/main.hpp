@@ -437,6 +437,14 @@ template <class T> T cd_finite_cylinder_axial_flow(T L_D)
 	PROGRAMMER_ERROR;
 }
 
+/// Some Cd calc for axial flow at Re >1e4 or 1e5 or something.
+/// Didn't have info for low Re. Blows up at low Re.
+template <class T> T cd_axial_cylinder(T re, T L_D)
+{
+	return 0.78 +
+		0.29 * std::pow(re, -1.0 / 5.0) * std::pow(L_D, 4.0 / 5.0);
+}
+
 // This is called "average" in the text
 // p.624 gives a table of representative drag coefficients for many shapes,
 // including finite cylinders. The finite values--for Re <~ 2e5 by the way--
