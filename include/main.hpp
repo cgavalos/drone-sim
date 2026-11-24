@@ -2,6 +2,7 @@
 #define SIM_HPP__
 
 #include <Eigen/Core>
+#include <Eigen/Geometry>
 
 // This shouldn't be here!
 // Simulation should receive precomputed MOI tensors that only need to be
