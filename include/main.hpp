@@ -373,7 +373,7 @@ symmetric_foil_mat_props<T> compute_foil_mat_props(
 	std::vector<Eigen::Vector2<U> > const &profile, T chord, T span,
 	T density)
 {
-	Eigen::Matrix3<T> I_L;
+	Eigen::Matrix3<T> I_L = Eigen::Matrix3<T>::Zero();
 	T total_volume = 0;
 	T com = 0;
 
