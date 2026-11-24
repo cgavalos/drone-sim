@@ -162,15 +162,17 @@ template <class T> Eigen::Vector3<T> sim_state<T>::rear_of_craft() const
 template <class T>
 sim_state<T> sim_state<T>::operator+(sim_deriv<T> deriv) const
 {
-	return { position + deriv.velocity, velocity + deriv.acceleration,
-		quat_add(attitude,
+	sim_state<T> ret = *this;
+	ret.position = position + deriv.velocity;
+	ret.velocity = velocity + deriv.acceleration;
+	ret.attitude = quat_add(attitude,
 			quaternion_derivative(attitude, deriv.angular_velocity))
-			.normalized(),
-		angular_velocity + deriv.angular_acceleration,
-		rudder_angle + deriv.rudder_angular_velocity,
-		daggerboard_angle + deriv.daggerboard_angular_velocity,
-		sail_angle + deriv.sail_angular_velocity, layout,
-		hull_body_points, k, eps, g };
+			.normalized();
+	ret.angular_velocity = angular_velocity + deriv.angular_acceleration;
+	ret.rudder_angle = rudder_angle + deriv.rudder_angular_velocity;
+	ret.daggerboard_angle = daggerboard_angle + deriv.daggerboard_angular_velocity;
+	ret.sail_angle = sail_angle + deriv.sail_angular_velocity;
+	return ret;
 }
 
 template <class T> sim_deriv<T> sim_deriv<T>::operator+(sim_deriv<T> o)
