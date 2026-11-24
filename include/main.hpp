@@ -986,11 +986,9 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	ret.inertial_forces = sail_contribution.inertial_force +
 		rudder_contribution.inertial_force +
 		daggerboard_contribution.inertial_force + ballast_drag +
-		weight +
-		// These drags cause acceleration for some reason. Disabled for now.
-		// drag_along_axis + drag_off_axis +
-		buoyancy_force_hull + buoyancy_force_ballast +
-		buoyancy_force_rudder + buoyancy_force_daggerboard;
+		weight + drag_along_axis + drag_off_axis + buoyancy_force_hull +
+		buoyancy_force_ballast + buoyancy_force_rudder +
+		buoyancy_force_daggerboard;
 	ret.craft_moments = sail_contribution.body_moment +
 		rudder_contribution.body_moment +
 		daggerboard_contribution.body_moment + ballast_moment +
