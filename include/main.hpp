@@ -861,7 +861,7 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 
 	const T off_axis_re = state.density_seawater * off_axis_u *
 		L.outer_diameter_hull / state.dynamic_viscosity_seawater;
-	const T cd_off_axis = cd_smooth_sphere_cross_flow(off_axis_re);
+	const T cd_off_axis = cd_smooth_cylinder_cross_flow(off_axis_re);
 	const T q_off_axis =
 		state.density_seawater * off_axis_u * off_axis_u / 2;
 	const T craft_side_area = L.length_hull * L.outer_diameter_hull;
