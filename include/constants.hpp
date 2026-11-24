@@ -23,5 +23,6 @@ constexpr double density_seawater_18c = 1025;
 constexpr double density_air_18c = 1.212;
 constexpr double gravitational_acceleration = 9.81;
 constexpr double average_sea_wavelength = 130;
+constexpr double lb = 0.4535924;
 
 #endif

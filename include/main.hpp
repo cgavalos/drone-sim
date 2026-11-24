@@ -91,7 +91,9 @@ template <class T> struct craft_layout {
 	T diameter_ballast;
 	T density_ballast;
 
-	T density_foils;
+	T density_sail;
+	T density_daggerboard;
+	T density_rudder;
 };
 
 template <class T> struct diff_area {
@@ -681,7 +683,7 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// Sub bodies:
 	// Sail
 	const symmetric_foil_mat_props<T> sail_props = compute_foil_mat_props(
-		foil_profile, L.chord_sail, L.span_sail, L.density_foils);
+		foil_profile, L.chord_sail, L.span_sail, L.density_sail);
 	const m3 sail_frame_to_craft = rotz(state.sail_angle);
 	const v3 s_SaiCOM_R_C = v3::UnitY() * L.rear_hull_distance_root_sail +
 		v3::UnitZ() * (L.radial_distance_sail + L.span_sail / 2) +
@@ -694,7 +696,7 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 
 	// Rudder
 	const symmetric_foil_mat_props<T> rudder_props = compute_foil_mat_props(
-		foil_profile, L.chord_rudder, L.span_rudder, L.density_foils);
+		foil_profile, L.chord_rudder, L.span_rudder, L.density_rudder);
 	const m3 rudder_frame_to_craft = rotz(state.rudder_angle);
 	const v3 s_RudCOM_R_C = v3::UnitY() * L.rear_hull_distance_root_rudder +
 		v3::UnitZ() * -(L.radial_distance_rudder + L.span_rudder / 2) +
@@ -708,7 +710,7 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// Daggerboard
 	const symmetric_foil_mat_props<T> daggerboard_props =
 		compute_foil_mat_props(foil_profile, L.chord_daggerboard,
-			L.span_daggerboard, L.density_foils);
+			L.span_daggerboard, L.density_daggerboard);
 	const m3 daggerboard_frame_to_craft = rotz(state.daggerboard_angle);
 	const v3 s_DagCOM_R_C =
 		v3::UnitY() * L.rear_hull_distance_root_daggerboard +
@@ -948,14 +950,15 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	const v3 buoyancy_moment_ballast = s_B_C_C.cross(
 		state.attitude.inverse() * buoyancy_force_ballast);
 
-	const T rudder_volume = rudder_props.mass / L.density_foils;
+	const T rudder_volume = rudder_props.mass / L.density_rudder;
 	const v3 buoyancy_force_rudder = water_normal * state.density_seawater *
 		state.g * rudder_volume / cos_water_angle;
 
 	const v3 buoyancy_moment_rudder = s_RudCOM_C_C.cross(
 		state.attitude.inverse() * buoyancy_force_rudder);
 
-	const T daggerboard_volume = daggerboard_props.mass / L.density_foils;
+	const T daggerboard_volume =
+		daggerboard_props.mass / L.density_daggerboard;
 	const v3 buoyancy_force_daggerboard = water_normal *
 		state.density_seawater * state.g * daggerboard_volume /
 		cos_water_angle;

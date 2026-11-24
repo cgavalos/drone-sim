@@ -8,7 +8,7 @@
 
 void output_header(std::ostream &o)
 {
-	o << "t,x,y,z,vx,vy,vz,p,y,r\n";
+	o << "t,x,y,z,vx,vy,vz,p,y,r,ss\n";
 }
 
 template <class T>
@@ -22,9 +22,11 @@ void output_state(std::ostream &o, T time, sim_state<T> const &state)
 	const T roll =
 		std::atan2(-world_up_in_craft.x(), world_up_in_craft.z());
 	const T yaw = std::atan2(forward.x(), forward.y());
+	const v3 v_in_craft = state.attitude.inverse() * state.velocity;
+	const T sideslip = std::atan2(-v_in_craft.x(), v_in_craft.y());
 	std::vector<T> output{ time, state.position.x(), state.position.y(),
 		state.position.z(), state.velocity.x(), state.velocity.y(),
-		state.velocity.z(), pitch, yaw, roll };
+		state.velocity.z(), pitch, yaw, roll, sideslip };
 
 	o << output[0];
 
@@ -37,8 +39,9 @@ void output_state(std::ostream &o, T time, sim_state<T> const &state)
 }
 
 template <class T>
-std::optional<craft_layout<T> > standard_layout(
-	T pla_infill_fraction, T approximate_draft_to_diameter_ratio)
+std::optional<craft_layout<T> > standard_layout(T sail_infill_fraction,
+	T rudder_daggerboard_infill_fraction,
+	T approximate_draft_to_diameter_ratio)
 {
 	craft_layout<T> layout;
 	layout.length_hull = 3 * foot;
@@ -49,15 +52,15 @@ std::optional<craft_layout<T> > standard_layout(
 	layout.density_hull_innards = 0;
 
 	const T aspect_ratio = 5;
-	layout.span_sail = 2 * foot;
+	layout.span_sail = 3 * foot;
 	layout.chord_sail = layout.span_sail / aspect_ratio;
 	layout.radial_distance_sail = 3 * inch;
 
-	layout.span_rudder = 0.5 * foot;
+	layout.span_rudder = 1.5 * foot;
 	layout.chord_rudder = layout.span_rudder / aspect_ratio;
 	layout.radial_distance_rudder = 3 * inch;
 
-	layout.span_daggerboard = 1 * foot;
+	layout.span_daggerboard = 2 * foot;
 	layout.chord_daggerboard = layout.span_daggerboard / aspect_ratio;
 	layout.radial_distance_daggerboard = 3 * inch;
 
@@ -65,18 +68,20 @@ std::optional<craft_layout<T> > standard_layout(
 	layout.rear_hull_distance_root_sail = 1.5 * foot;
 	layout.rear_hull_distance_root_daggerboard = 1.5 * foot;
 
-	layout.density_foils = pla_density_average * pla_infill_fraction;
+	layout.density_sail = pla_density_average * sail_infill_fraction;
+	layout.density_daggerboard = layout.density_rudder =
+		pla_density_average * rudder_daggerboard_infill_fraction;
 
 	const std::vector<Eigen::Vector2d> foil_profile = foil_section();
 	const symmetric_foil_mat_props<T> sail_props =
 		compute_foil_mat_props(foil_profile, layout.chord_sail,
-			layout.span_sail, layout.density_foils);
+			layout.span_sail, layout.density_sail);
 	const symmetric_foil_mat_props<T> rudder_props =
 		compute_foil_mat_props(foil_profile, layout.chord_rudder,
-			layout.span_rudder, layout.density_foils);
+			layout.span_rudder, layout.density_rudder);
 	const symmetric_foil_mat_props<T> daggerboard_props =
 		compute_foil_mat_props(foil_profile, layout.chord_daggerboard,
-			layout.span_daggerboard, layout.density_foils);
+			layout.span_daggerboard, layout.density_daggerboard);
 
 	// calculate buoyant force
 	const T draft_height = approximate_draft_to_diameter_ratio *
@@ -91,9 +96,8 @@ std::optional<craft_layout<T> > standard_layout(
 				       .volume;
 	const T buoyant_force = density_seawater_18c *
 		gravitational_acceleration *
-		(volume_draft +
-			(rudder_props.mass + daggerboard_props.mass) /
-				layout.density_foils);
+		(volume_draft + rudder_props.mass / layout.density_rudder +
+			daggerboard_props.mass / layout.density_daggerboard);
 
 	// calculate weight
 	const T hull_mass =
@@ -142,7 +146,7 @@ int main()
 
 	sim_state<T> state;
 
-	const auto prospective_layout = standard_layout<T>(0.45f, 0.5f);
+	const auto prospective_layout = standard_layout<T>(0.25f, 0.55f, 0.5f);
 
 	if (!prospective_layout.has_value()) {
 		std::cerr
@@ -156,7 +160,7 @@ int main()
 	// state.position = v3::UnitZ() * -state.layout.outer_diameter_hull/2;
 	state.position = v3::Zero();
 	// state.velocity = v3::Zero();
-	state.velocity = v3::UnitY() * 0.5f;
+	state.velocity = v3::UnitY() * 0.5f + v3::UnitX() * 0.05f;
 	state.attitude = Eigen::Quaternion<T>::Identity();
 	state.angular_velocity = v3::Zero();
 
@@ -164,9 +168,13 @@ int main()
 	state.daggerboard_angle = 0;
 	state.sail_angle = 0;
 
+	const T ballast_weight = 4.0 / 3.0 * pi *
+		std::pow(state.layout.diameter_ballast, 3) / 8 *
+		state.layout.density_ballast;
 	std::cerr
 		<< "Ballast diameter: " << state.layout.diameter_ballast / inch
 		<< "in\n";
+	std::cerr << "Ballast weight: " << ballast_weight / lb << "lb\n";
 
 	state.hull_body_points = nullptr;
 
@@ -195,7 +203,7 @@ int main()
 	state.foil = &foil;
 
 	const T h = 1e-3f;
-	const T t_end = 30.0f;
+	const T t_end = 120.0f;
 	T t = 0;
 
 	// std::ofstream fo("checkup.csv");
