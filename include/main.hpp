@@ -591,6 +591,12 @@ foil_contribution<T> compute_foil_contribution(
 	return ret;
 }
 
+template <class T>
+T angle_between(Eigen::Vector3<T> const &v1, Eigen::Vector3<T> const &v2)
+{
+	return std::acos(v1.dot(v2) / v1.norm() / v2.norm());
+}
+
 template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 {
 	using v3 = Eigen::Vector3<T>;
@@ -895,7 +901,7 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 		-craft_forward :
 		craft_forward;
 
-	const T off_vertical_angle = std::acos(cylinder_axis.dot(water_normal));
+	const T off_vertical_angle = angle_between(cylinder_axis, water_normal);
 	const cylinder_plane_clip_result<T> clip_res =
 		non_unit_cylinder_plane_clip(clip_depth, L.outer_diameter_hull,
 			L.length_hull, off_vertical_angle);
