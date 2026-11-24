@@ -8,28 +8,23 @@
 
 void output_header(std::ostream &o)
 {
-	o << "t,x,y,z,vx,vy,vz,qw,qx,qy,qz,ox,oy,oz\n";
+	o << "t,x,y,z,vx,vy,vz,p,y,r\n";
 }
 
 template <class T>
 void output_state(std::ostream &o, T time, sim_state<T> const &state)
 {
-	std::array<T, 14> output{
-		time,
-		state.position.x(),
-		state.position.y(),
-		state.position.z(),
-		state.velocity.x(),
-		state.velocity.y(),
-		state.velocity.z(),
-		state.attitude.w(),
-		state.attitude.x(),
-		state.attitude.y(),
-		state.attitude.z(),
-		state.angular_velocity.x(),
-		state.angular_velocity.y(),
-		state.angular_velocity.z(),
-	};
+	using v3 = Eigen::Vector3<T>;
+	const v3 forward = (state.attitude * v3::UnitY()).normalized();
+	const T pitch = M_PI_2 - std::acos(forward.z());
+	const v3 world_up_in_craft =
+		(state.attitude.inverse() * v3::UnitZ()).normalized();
+	const T roll =
+		std::atan2(-world_up_in_craft.x(), world_up_in_craft.z());
+	const T yaw = std::atan2(forward.x(), forward.y());
+	std::vector<T> output{ time, state.position.x(), state.position.y(),
+		state.position.z(), state.velocity.x(), state.velocity.y(),
+		state.velocity.z(), pitch, yaw, roll };
 
 	o << output[0];
 
@@ -146,14 +141,6 @@ int main()
 	naca0012<T> foil;
 
 	sim_state<T> state;
-	state.position = v3::Zero();
-	state.velocity = v3::Zero();
-	state.attitude = Eigen::Quaternion<T>::Identity();
-	state.angular_velocity = v3::Zero();
-
-	state.rudder_angle = 0;
-	state.daggerboard_angle = 0;
-	state.sail_angle = 0;
 
 	const auto prospective_layout = standard_layout<T>(0.45f, 0.5f);
 
@@ -164,6 +151,18 @@ int main()
 	}
 
 	state.layout = prospective_layout.value();
+
+	// Start dunked:
+	// state.position = v3::UnitZ() * -state.layout.outer_diameter_hull/2;
+	state.position = v3::Zero();
+	// state.velocity = v3::Zero();
+	state.velocity = v3::UnitY() * 0.5f;
+	state.attitude = Eigen::Quaternion<T>::Identity();
+	state.angular_velocity = v3::Zero();
+
+	state.rudder_angle = 0;
+	state.daggerboard_angle = 0;
+	state.sail_angle = 0;
 
 	std::cerr
 		<< "Ballast diameter: " << state.layout.diameter_ballast / inch
@@ -196,7 +195,7 @@ int main()
 	state.foil = &foil;
 
 	const T h = 1e-3f;
-	const T t_end = 10.0f;
+	const T t_end = 30.0f;
 	T t = 0;
 
 	// std::ofstream fo("checkup.csv");
