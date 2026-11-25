@@ -330,7 +330,7 @@ bool glInit(app_state *as)
 	as->program = program;
 
 	std::vector<vertex_data> cylinder =
-		make_normal_cylinder(10, 1, 1, { 0.0f, 1.0f, 1.0f, 1.0f });
+		make_normal_cylinder(20, 1, 1, { 0.0f, 1.0f, 1.0f, 1.0f });
 
 	// vertex_data v1 = { { -0.5f, 0.25f, -0.5f }, { 0, -1, 0 },
 	// 	{ 1.0f, 1.0f, 1.0f, 1.0f } };
@@ -432,7 +432,7 @@ bool glRender(app_state *as)
 	Eigen::Matrix4f view =
 		look_at({ 0, 1, 0 }, camera_position, Eigen::Vector3f::UnitZ());
 	// World <- Local
-	Eigen::Matrix4f model = rot(t * o, Eigen::Vector3f::UnitZ());
+	Eigen::Matrix4f model = rot(t * o, Eigen::Vector3f{1, 2, 3}.normalized());
 	Eigen::Matrix4f mvp = projection * view * model;
 
 	auto loc = glGetUniformLocation(as->program, "mvp");
@@ -440,7 +440,7 @@ bool glRender(app_state *as)
 	auto locm = glGetUniformLocation(as->program, "m");
 	glUniformMatrix4fv(locm, 1, GL_FALSE, model.data());
 
-	glDrawArrays(GL_TRIANGLES, 0, 120);
+	glDrawArrays(GL_TRIANGLES, 0, 240);
 
 	return true;
 }
