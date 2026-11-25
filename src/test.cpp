@@ -654,9 +654,9 @@ void stokes_test()
 
 	const auto res = fifth_order_stokes_deep_water<double>(
 		{ x, y }, k, eps, g, omega, t);
-	std::cout << res.velocity.x() << "," << res.velocity.y() << "\n";
 	assert(close(res.velocity.x(), -2.005437467954351));
 	assert(close(res.velocity.y(), -0.06512270399736182));
+	assert(close(res.d_eta_dx, 0.00411289772683547));
 }
 
 int main(void)
