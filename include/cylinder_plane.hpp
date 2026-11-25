@@ -26,16 +26,15 @@ template <class T> T safe_div(T num, T den)
 /// clip equations are used instead to avoid numeric instability.
 /// @tparam T Numeric type
 /// @return epsilon
-template <class T> T cylinder_plane_clip_eps();
-
-template <> float cylinder_plane_clip_eps()
+template <class T> T cylinder_plane_clip_eps()
 {
-	return 1e-2f;
-}
+	static_assert(std::is_same_v<T, float> || std::is_same_v<T, double>);
 
-template <> double cylinder_plane_clip_eps()
-{
-	return 1e-6;
+	if (std::is_same_v<T, float>) {
+		return 1e-2f;
+	} else {
+		return 1e-6;
+	}
 }
 
 /// @brief Returns cylinder-plane clip quantities. Cylinder has unit radius and

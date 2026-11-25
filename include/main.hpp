@@ -15,8 +15,8 @@
 #include "naca0012.hpp"
 #include "interpolation.hpp"
 #include "cylinder_plane.hpp"
+#include "error.hpp"
 
-#define PROGRAMMER_ERROR (assert(false))
 constexpr double pi = M_PI;
 
 template <class T>

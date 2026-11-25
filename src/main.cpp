@@ -85,15 +85,15 @@ template <class T> sim_state<T> default_sim_state()
 		Eigen::AngleAxis<T>(0.0, Eigen::Vector3<T>::UnitX());
 	sim_state.angular_velocity = Eigen::Vector3<T>::Zero();
 
-	T lamb = 130.0f;
-	T H = 18.0f;
-	T k = 2 * M_PI / lamb;
-	T eps = k * H / 2;
-	T g = 9.81;
+	// T lamb = 130.0f;
+	// T H = 18.0f;
+	// T k = 2 * M_PI / lamb;
+	// T eps = k * H / 2;
+	// T g = 9.81;
 
-	sim_state.k = k;
-	sim_state.eps = eps;
-	sim_state.g = g;
+	// sim_state.k = k;
+	// sim_state.eps = eps;
+	// sim_state.g = g;
 
 	return sim_state;
 }
