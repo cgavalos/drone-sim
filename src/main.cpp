@@ -1,5 +1,6 @@
 #include <iostream>
 #include <fstream>
+#include <optional>
 
 #define SDL_MAIN_USE_CALLBACKS
 #include <SDL3/SDL.h>
@@ -26,77 +27,206 @@ struct app_state {
 
 	Uint64 start_ticks;
 	Uint64 last_frame_ticks;
-	std::vector<Eigen::Vector3f> cylinder, foil;
-	std::vector<SDL_FPoint> cylinder_transformed, foil_transformed;
-	std::vector<SDL_FPoint> wave_points;
 
-	std::vector<diff_area<SNT> > hull_body_points;
 	SNT sim_time;
 	sim_state<SNT> state;
 	SNT h;
 
 	GLuint program;
 	GLuint vbo_;
-	int tris;
+
+	naca0012<SNT> foil;
+
+	int hull_offset;
+	int hull_indices;
+
+	int sail_offset;
+	int sail_indices;
+
+	int rudder_offset;
+	int rudder_indices;
+
+	int daggerboard_offset;
+	int daggerboard_indices;
+
+	int ballast_offset;
+	int ballast_indices;
+
+	int water_offset;
+	int water_indices;
 };
 
 static bool glInit(app_state *as);
 static bool glRender(app_state *as);
 static void glQuit(app_state *as);
 
-template <class T> craft_layout<T> standard_layout()
+template <class T>
+std::optional<craft_layout<T> > standard_layout(T sail_infill_fraction,
+	T rudder_daggerboard_infill_fraction,
+	T approximate_draft_to_diameter_ratio)
 {
 	craft_layout<T> layout;
-	layout.chord_sail = 9 * inch;
-	layout.span_sail = 4 * foot;
-	layout.radial_distance_sail = 3 * inch;
-
-	layout.chord_rudder = 3 * inch;
-	layout.span_rudder = 1.25 * foot;
-	layout.radial_distance_rudder = 3 * inch;
-
-	layout.chord_daggerboard = 6 * inch;
-	layout.span_daggerboard = 2.5 * foot;
-	layout.radial_distance_daggerboard = 3 * inch;
-
 	layout.length_hull = 3 * foot;
 	layout.inner_diameter_hull = pvc_4in_schedule_40_inner_diameter;
 	layout.outer_diameter_hull = pvc_4in_schedule_40_outer_diameter;
+	layout.density_hull_wall = pvc_density;
+
+	layout.density_hull_innards = 0;
+
+	const T aspect_ratio = 5;
+	layout.span_sail = 3 * foot;
+	layout.chord_sail = layout.span_sail / aspect_ratio;
+	layout.radial_distance_sail = 3 * inch;
+
+	layout.span_rudder = 1.5 * foot;
+	layout.chord_rudder = layout.span_rudder / aspect_ratio;
+	layout.radial_distance_rudder = 3 * inch;
+
+	layout.span_daggerboard = 2 * foot;
+	layout.chord_daggerboard = layout.span_daggerboard / aspect_ratio;
+	layout.radial_distance_daggerboard = 3 * inch;
 
 	layout.rear_hull_distance_root_rudder = 3 * inch;
 	layout.rear_hull_distance_root_sail = 1.5 * foot;
 	layout.rear_hull_distance_root_daggerboard = 1.5 * foot;
+
+	layout.density_sail = pla_density_average * sail_infill_fraction;
+	layout.density_daggerboard = layout.density_rudder =
+		pla_density_average * rudder_daggerboard_infill_fraction;
+
+	const std::vector<Eigen::Vector2d> foil_profile = foil_section();
+	const symmetric_foil_mat_props<T> sail_props =
+		compute_foil_mat_props(foil_profile, layout.chord_sail,
+			layout.span_sail, layout.density_sail);
+	const symmetric_foil_mat_props<T> rudder_props =
+		compute_foil_mat_props(foil_profile, layout.chord_rudder,
+			layout.span_rudder, layout.density_rudder);
+	const symmetric_foil_mat_props<T> daggerboard_props =
+		compute_foil_mat_props(foil_profile, layout.chord_daggerboard,
+			layout.span_daggerboard, layout.density_daggerboard);
+
+	// calculate buoyant force
+	const T draft_height = approximate_draft_to_diameter_ratio *
+		layout.outer_diameter_hull;
+	// 0 depth = D/2 draft
+	// pos depth = more draft
+	// neg depth = less draft
+	const T depth = draft_height - layout.outer_diameter_hull / 2;
+	const T volume_draft = non_unit_cylinder_plane_clip(depth,
+		layout.outer_diameter_hull, layout.length_hull, T(M_PI_2),
+		cylinder_plane_clip_eps<T>())
+				       .volume;
+	const T buoyant_force = density_seawater_18c *
+		gravitational_acceleration *
+		(volume_draft + rudder_props.mass / layout.density_rudder +
+			daggerboard_props.mass / layout.density_daggerboard);
+
+	// calculate weight
+	const T hull_mass =
+		volume_hollow_cylinder(layout.inner_diameter_hull / 2,
+			layout.outer_diameter_hull / 2, layout.length_hull) *
+		layout.density_hull_wall;
+	const T innard_mass = volume_hollow_cylinder(T(0),
+				      layout.inner_diameter_hull / 2,
+				      layout.length_hull) *
+		layout.density_hull_innards;
+	const T total_mass = hull_mass + innard_mass + sail_props.mass +
+		rudder_props.mass + daggerboard_props.mass;
+	const T weight = gravitational_acceleration * total_mass;
+
+	// weight should be less than buoyant force
+	if (weight >= buoyant_force) {
+		std::cerr << "Weighs " << weight << "N but only has "
+			  << buoyant_force << "N buoyancy to work with!\n";
+		return std::nullopt;
+	}
+
+	// add remaining weight with ballast
+	layout.density_ballast = lead_density;
+
+	const T ballast_weight = buoyant_force - weight;
+	// W = rho g V
+	// V = W / rho / g
+	const T ballast_volume = ballast_weight /
+		(layout.density_ballast - density_seawater_18c) /
+		gravitational_acceleration;
+	// V = 4/3 pi r^3
+	// r = cbrt(V/(4/3 pi))
+	const T ballast_radius = std::cbrt(ballast_volume / (4.0 / 3.0) / pi);
+
+	layout.diameter_ballast = ballast_radius * 2;
+
 	return layout;
 }
 
-template <class T> sim_state<T> default_sim_state()
+template <class T> sim_state<T> default_sim_state(naca0012<T> &foil)
 {
-	sim_state<T> sim_state;
+	using v3 = Eigen::Vector3<T>;
 
-	sim_state.daggerboard_angle = 0;
-	sim_state.rudder_angle = 0;
-	sim_state.sail_angle = 0;
+	sim_state<T> state;
 
-	sim_state.layout = standard_layout<T>();
+	T t = 0;
 
-	sim_state.position = Eigen::Vector3<T>{ 0, 0, 1 };
-	sim_state.velocity = Eigen::Vector3<T>::Zero();
+	const auto prospective_layout = standard_layout<T>(0.25f, 0.55f, 0.5f);
 
-	sim_state.attitude =
-		Eigen::AngleAxis<T>(0.0, Eigen::Vector3<T>::UnitX());
-	sim_state.angular_velocity = Eigen::Vector3<T>::Zero();
+	if (!prospective_layout.has_value()) {
+		std::cerr
+			<< "Craft weighs too much! Adjust layout to allow for requested draft!\n";
+		exit(EXIT_FAILURE);
+	}
 
-	// T lamb = 130.0f;
-	// T H = 18.0f;
-	// T k = 2 * M_PI / lamb;
-	// T eps = k * H / 2;
-	// T g = 9.81;
+	state.layout = prospective_layout.value();
 
-	// sim_state.k = k;
-	// sim_state.eps = eps;
-	// sim_state.g = g;
+	state.wave_period = average_sea_period;
+	state.wavelength = average_sea_wavelength;
+	state.wave_height = 1; // Max 18m
+	state.wave_direction = 0;
 
-	return sim_state;
+	state.g = gravitational_acceleration;
+
+	state.dynamic_viscosity_air = dynamic_viscosity_air_18c;
+	state.density_air = density_air_18c;
+
+	state.dynamic_viscosity_seawater = dynamic_viscosity_seawater_18c;
+	state.density_seawater = density_seawater_18c;
+
+	state.wind_direction = 0;
+	state.wind_speed = 0;
+
+	const water_state<T> wstate = compute_water_state(t, state.position,
+		state.water_current_direction, state.water_current_speed,
+		state.wave_direction, state.wave_height, state.wavelength,
+		state.wave_period, state.g);
+
+	state.position = v3::UnitZ() * wstate.height;
+
+	state.water_current_direction = state.wave_direction;
+	state.water_current_speed = wstate.mean_fluid_speed;
+
+	state.attitude = Eigen::Quaternion<T>::Identity();
+	state.angular_velocity = v3::Zero();
+
+	state.rudder_angle = 0;
+	state.daggerboard_angle = 0;
+	state.sail_angle = 0;
+
+	const T ballast_weight = 4.0 / 3.0 * pi *
+		std::pow(state.layout.diameter_ballast, 3) / 8 *
+		state.layout.density_ballast;
+	std::cerr
+		<< "Ballast diameter: " << state.layout.diameter_ballast / inch
+		<< "in\n";
+	std::cerr << "Ballast weight: " << ballast_weight / lb << "lb\n";
+
+	state.hull_body_points = nullptr;
+
+	state.foil = &foil;
+
+	// Start dunked:
+	// state.position = v3::UnitZ() * -state.layout.outer_diameter_hull/2;
+	state.velocity = v3::Zero();
+
+	return state;
 }
 
 // This will be called once before anything else. argc/argv work
@@ -185,17 +315,10 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 
 	state->start_ticks = SDL_GetTicks();
 
-	state->foil = make_foil(8);
-	state->cylinder = make_cylinder(10);
-
 	state->sim_time = 0.0f;
 	state->h = 1e-3;
 
-	state->state = default_sim_state<SNT>();
-
-	state->state.hull_body_points = &state->hull_body_points;
-
-	gen_hull_body_points(state->hull_body_points, state->state.layout);
+	state->state = default_sim_state<SNT>(state->foil);
 
 	*appstate = state;
 
@@ -275,10 +398,17 @@ GLchar fragment_source[] =
 	"    gl_FragColor = vec4(vec3(v_color) * (v_normal.z/2.0 + 0.5), v_color.w);"
 	"}";
 
+void add_all(
+	std::vector<vertex_data> &dest, std::vector<vertex_data> const &source)
+{
+	for (const auto &x : source) {
+		dest.push_back(x);
+	}
+}
+
 bool glInit(app_state *as)
 {
 	(void)as;
-	glClearColor(1.0f, 0.2f, 0.3f, 1.0f);
 	glCullFace(GL_BACK);
 	glEnable(GL_CULL_FACE);
 	glEnable(GL_DEPTH_TEST);
@@ -333,39 +463,59 @@ bool glInit(app_state *as)
 
 	as->program = program;
 
-	// std::vector<vertex_data> cylinder =
-	// 	make_normal_cylinder(20, 1, 1, { 0.0f, 1.0f, 1.0f, 1.0f });
+	const auto &L = as->state.layout;
 
-	// std::vector<vertex_data> cylinder =
-	// 	make_foil(1, 1, { 0.0f, 1.0f, 1.0f, 1.0f });
-	std::vector<vertex_data> cylinder =
-		make_normal_cube(1, { 0.0f, 1.0f, 1.0f, 1.0f });
-	as->tris = cylinder.size();
-	// vertex_data v1 = { { -0.5f, 0.25f, -0.5f }, { 0, -1, 0 },
-	// 	{ 1.0f, 1.0f, 1.0f, 1.0f } };
-	// vertex_data v2 = { { 0.5f, 0.25f, -0.5f }, { 0, -1, 0 },
-	// 	{ 1.0f, 1.0f, 1.0f, 1.0f } };
-	// vertex_data v3 = { { 0.0f, 0.25f, 0.5f }, { 0, -1, 0 },
-	// 	{ 1.0f, 1.0f, 1.0f, 1.0f } };
-	// vertex_data v4 = { { 0, 0.5f, 0 }, { 0, -1, 0 },
-	// 	{ 0.0f, 1.0f, 1.0f, 1.0f } };
-	// vertex_data v5 = { { 1, 0.5f, 0 }, { 0, -1, 0 },
-	// 	{ 0.0f, 1.0f, 1.0f, 1.0f } };
-	// vertex_data v6 = { { 0.5, 0.5f, 1 }, { 0, -1, 0 },
-	// 	{ 0.0f, 1.0f, 1.0f, 1.0f } };
-	// vertex_data v7 = { { -1, -0.25f, -1 }, { 0, -1, 0 },
-	// 	{ 1.0f, 0.0f, 1.0f, 1.0f } };
-	// vertex_data v8 = { { 0, -0.25f, -1 }, { 0, -1, 0 },
-	// 	{ 1.0f, 0.0f, 1.0f, 1.0f } };
-	// vertex_data v9 = { { -0.5, -0.25f, 0 }, { 0, -1, 0 },
-	// 	{ 1.0f, 0.0f, 1.0f, 1.0f } };
+	using v4 = Eigen::Vector4f;
+	v4 alabaster_grey = v4{ 0xDC, 0xDC, 0xDD, 0xFF } / 0xFF;
+	v4 pale_slate = v4{ 0xC5, 0xC3, 0xC6, 0xFF } / 0xFF;
+	v4 iron_grey = v4{ 0x46, 0x49, 0x4C, 0xFF } / 0xFF;
+	v4 blue_slate = v4{ 0x4C, 0x5C, 0x68, 0xFF } / 0xFF;
+	v4 pacific_cyan = v4{ 0x19, 0x85, 0xA1, 128 } / 0xFF;
+	v4 sunset = v4{ 255, 204, 51, 255 } / 255;
+	v4 sky_blue = v4{ 0xb7, 0xda, 0xee, 0xff } / 0xff;
 
-	// vertex_data vertexData[] = { v1, v2, v3, v4, v5, v6, v7, v8, v9 };
+	glClearColor(sky_blue.x(), sky_blue.y(), sky_blue.z(), sky_blue.w());
+
+	std::vector<vertex_data> hull = make_normal_cylinder(
+		20, L.outer_diameter_hull, L.length_hull, alabaster_grey);
+	std::vector<vertex_data> sail =
+		make_foil(L.chord_sail, L.span_sail, pale_slate);
+	std::vector<vertex_data> rudder =
+		make_foil(L.chord_rudder, L.span_rudder, blue_slate);
+	std::vector<vertex_data> daggerboard =
+		make_foil(L.chord_daggerboard, L.span_daggerboard, blue_slate);
+	std::vector<vertex_data> ballast =
+		make_normal_cube(L.diameter_ballast, iron_grey);
+
+	std::vector<vertex_data> total;
+
+	as->hull_offset = total.size();
+	as->hull_indices = hull.size();
+	add_all(total, hull);
+
+	as->sail_offset = total.size();
+	as->sail_indices = sail.size();
+	add_all(total, sail);
+
+	as->rudder_offset = total.size();
+	as->rudder_indices = rudder.size();
+	add_all(total, rudder);
+
+	as->daggerboard_offset = total.size();
+	as->daggerboard_indices = daggerboard.size();
+	add_all(total, daggerboard);
+
+	as->ballast_offset = total.size();
+	as->ballast_indices = ballast.size();
+	add_all(total, ballast);
+
+	as->water_indices = 0;
+	as->water_offset = 0;
 
 	glGenBuffers(1, &as->vbo_);
 	glBindBuffer(GL_ARRAY_BUFFER, as->vbo_);
-	glBufferData(GL_ARRAY_BUFFER, cylinder.size() * sizeof(vertex_data),
-		cylinder.data(), GL_STATIC_DRAW);
+	glBufferData(GL_ARRAY_BUFFER, total.size() * sizeof(vertex_data),
+		total.data(), GL_STATIC_DRAW);
 
 	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(vertex_data),
 		reinterpret_cast<void *>(offsetof(vertex_data, a_position)));
@@ -403,9 +553,20 @@ Eigen::Matrix4f rot(float ang, Eigen::Vector3f axis)
 	return ret;
 }
 
+Eigen::Matrix4f enlarge(Eigen::Matrix3f rot)
+{
+	Eigen::Matrix4f ret = Eigen::Matrix4f::Identity();
+	ret.block(0, 0, 3, 3) = rot;
+	return ret;
+}
+
 bool glRender(app_state *as)
 {
-	(void)as;
+	using v3 = Eigen::Vector3f;
+	using m4 = Eigen::Matrix4f;
+
+	sim_state<SNT> &state = as->state;
+
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
 	auto w = 640;
@@ -417,40 +578,88 @@ bool glRender(app_state *as)
 		return false;
 	}
 
-	// const auto deriv = compute_sim_deriv(1.234f, as->state);
-	// (void)deriv;
+	// auto t = SDL_GetTicks() / 1000.0f;
+	const float dist = 2;
+	const v3 camera_position =
+		state.position + v3{ 1, -1, 1 }.normalized() * dist;
 
-	auto t = SDL_GetTicks() / 1000.0f;
-	auto v = 0.0f;
-	auto o = 1.0f;
-	Eigen::Vector3f camera_position{ 0, -v * t - 2, 0 };
-	// std::cout << camera_position << "\n";
-
-	auto aspect_ratio = static_cast<float>(w) / h;
+	const auto aspect_ratio = static_cast<float>(w) / h;
 
 	Eigen::Matrix4f camera_to_projection;
 	camera_to_projection << 1, 0, 0, 0, //
 		0, 0, 1, 0, //
 		0, 1, 0, 0, //
 		0, 0, 0, 1;
-	Eigen::Matrix4f projection_to_clip =
+	const m4 projection_to_clip =
 		simple_perspective(0.01, 100.0, 90.0, aspect_ratio);
 	// Screen?/Clip? <- Camera
-	Eigen::Matrix4f projection = projection_to_clip * camera_to_projection;
+	const m4 projection = projection_to_clip * camera_to_projection;
 	// Camera <- World
-	Eigen::Matrix4f view =
-		look_at({ 0, 1, 0 }, camera_position, Eigen::Vector3f::UnitZ());
-	// World <- Local
-	Eigen::Matrix4f model =
-		rot(t * o, Eigen::Vector3f{ 1, 2, 3 }.normalized());
-	Eigen::Matrix4f mvp = projection * view * model;
+	const m4 view = look_at(
+		as->state.position, camera_position, Eigen::Vector3f::UnitZ());
 
-	auto loc = glGetUniformLocation(as->program, "mvp");
-	glUniformMatrix4fv(loc, 1, GL_FALSE, mvp.data());
-	auto locm = glGetUniformLocation(as->program, "m");
-	glUniformMatrix4fv(locm, 1, GL_FALSE, model.data());
+	auto draw = [=](m4 m, GLint o, GLsizei ni) {
+		m4 mvp = projection * view * m;
+		auto loc = glGetUniformLocation(as->program, "mvp");
+		glUniformMatrix4fv(loc, 1, GL_FALSE, mvp.data());
+		auto locm = glGetUniformLocation(as->program, "m");
+		glUniformMatrix4fv(locm, 1, GL_FALSE, m.data());
 
-	glDrawArrays(GL_TRIANGLES, 0, as->tris);
+		glDrawArrays(GL_TRIANGLES, o, ni);
+	};
+
+	const v3 s_com_r_c = state.s_COM_R_C();
+	const v3 s_r_com = -s_com_r_c;
+	const v3 s_o_r{ 0, state.layout.length_hull / 2, 0 };
+	const m4 hull_to_world = trans(state.position) *
+		enlarge(state.attitude.matrix()) * trans(s_r_com + s_o_r);
+
+	draw(hull_to_world, as->hull_offset, as->hull_indices);
+
+	const m4 sail_to_craft =
+		trans({ 0,
+			state.layout.rear_hull_distance_root_sail -
+				state.layout.length_hull / 2,
+			state.layout.radial_distance_sail +
+				state.layout.span_sail / 2 }) *
+		rot(state.sail_angle, v3::UnitZ()) *
+		trans({ 0, state.layout.chord_sail / 4, 0 });
+
+	draw(hull_to_world * sail_to_craft, as->sail_offset, as->sail_indices);
+
+	const m4 rudder_to_craft =
+		trans({ 0,
+			state.layout.rear_hull_distance_root_rudder -
+				state.layout.length_hull / 2,
+			-state.layout.radial_distance_rudder -
+				state.layout.span_rudder / 2 }) *
+		rot(state.rudder_angle, v3::UnitZ()) *
+		trans({ 0, state.layout.chord_rudder / 4, 0 });
+
+	draw(hull_to_world * rudder_to_craft, as->rudder_offset,
+		as->rudder_indices);
+
+	const m4 daggerboard_to_craft =
+		trans({ 0,
+			state.layout.rear_hull_distance_root_daggerboard -
+				state.layout.length_hull / 2,
+			-state.layout.radial_distance_daggerboard -
+				state.layout.span_daggerboard / 2 }) *
+		rot(state.daggerboard_angle, v3::UnitZ()) *
+		trans({ 0, state.layout.chord_daggerboard / 4, 0 });
+
+	draw(hull_to_world * daggerboard_to_craft, as->daggerboard_offset,
+		as->daggerboard_indices);
+
+	const m4 ballast_to_craft = trans({ 0,
+		state.layout.rear_hull_distance_root_daggerboard -
+			state.layout.length_hull / 2,
+		-state.layout.radial_distance_daggerboard -
+			state.layout.span_daggerboard -
+			state.layout.diameter_ballast / 2 });
+
+	draw(hull_to_world * ballast_to_craft, as->ballast_offset,
+		as->ballast_indices);
 
 	return true;
 }

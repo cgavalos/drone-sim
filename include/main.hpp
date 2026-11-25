@@ -150,16 +150,10 @@ template <class T> struct sim_state {
 
 	naca0012<T> *foil;
 
-	Eigen::Vector3<T> rear_of_craft() const;
+	Eigen::Vector3<T> s_COM_R_C() const;
 
 	sim_state<T> operator+(sim_deriv<T> deriv) const;
 };
-
-template <class T> Eigen::Vector3<T> sim_state<T>::rear_of_craft() const
-{
-	return position +
-		attitude * Eigen::Vector3<T>{ 0, -layout.length_hull / 2, 0 };
-}
 
 template <class T>
 sim_state<T> sim_state<T>::operator+(sim_deriv<T> deriv) const
@@ -1091,6 +1085,108 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	ret.mass = craft_mass;
 	ret.inertia = moi;
 	return ret;
+}
+
+template <class T> Eigen::Vector3<T> sim_state<T>::s_COM_R_C() const
+{
+	using v3 = Eigen::Vector3<T>;
+	using m3 = Eigen::Matrix3<T>;
+
+	sim_state<T> const &state = *this;
+
+	const craft_layout<T> &L = state.layout;
+
+	// Compute mass and com in body coordinates
+
+	const std::vector<Eigen::Vector2d> foil_profile = foil_section();
+
+	m3 foil_moi_frame_to_foil_frame;
+	foil_moi_frame_to_foil_frame << 0, 1, 0, -1, 0, 0, 0, 0, 1;
+
+	// Sub bodies:
+	// Sail
+	const symmetric_foil_mat_props<T> sail_props = compute_foil_mat_props(
+		foil_profile, L.chord_sail, L.span_sail, L.density_sail);
+	const m3 sail_frame_to_craft = rotz(state.sail_angle);
+	const v3 s_SaiCOM_R_C = v3::UnitY() * L.rear_hull_distance_root_sail +
+		v3::UnitZ() * (L.radial_distance_sail + L.span_sail / 2) +
+		sail_frame_to_craft * v3::UnitY() *
+			(L.chord_sail / 4 - sail_props.com);
+	const m3 sail_moi_frame_to_craft =
+		sail_frame_to_craft * foil_moi_frame_to_foil_frame; // T^{CS}
+	const m3 sail_moi_in_craft = sail_moi_frame_to_craft * sail_props.Icom *
+		sail_moi_frame_to_craft.transpose();
+
+	// Rudder
+	const symmetric_foil_mat_props<T> rudder_props = compute_foil_mat_props(
+		foil_profile, L.chord_rudder, L.span_rudder, L.density_rudder);
+	const m3 rudder_frame_to_craft = rotz(state.rudder_angle);
+	const v3 s_RudCOM_R_C = v3::UnitY() * L.rear_hull_distance_root_rudder +
+		v3::UnitZ() * -(L.radial_distance_rudder + L.span_rudder / 2) +
+		rudder_frame_to_craft * v3::UnitY() *
+			(L.chord_rudder / 4 - rudder_props.com);
+	const m3 rudder_moi_frame_to_craft =
+		rudder_frame_to_craft * foil_moi_frame_to_foil_frame;
+	const m3 rudder_moi_in_craft = rudder_moi_frame_to_craft *
+		rudder_props.Icom * rudder_moi_frame_to_craft.transpose();
+
+	// Daggerboard
+	const symmetric_foil_mat_props<T> daggerboard_props =
+		compute_foil_mat_props(foil_profile, L.chord_daggerboard,
+			L.span_daggerboard, L.density_daggerboard);
+	const m3 daggerboard_frame_to_craft = rotz(state.daggerboard_angle);
+	const v3 s_DagCOM_R_C =
+		v3::UnitY() * L.rear_hull_distance_root_daggerboard +
+		v3::UnitZ() *
+			(L.radial_distance_daggerboard +
+				L.span_daggerboard / 2) +
+		daggerboard_frame_to_craft * v3::UnitY() *
+			(L.chord_daggerboard / 4 - daggerboard_props.com);
+	const m3 daggerboard_moi_frame_to_craft =
+		daggerboard_frame_to_craft * foil_moi_frame_to_foil_frame;
+	const m3 daggerboard_moi_in_craft = daggerboard_moi_frame_to_craft *
+		daggerboard_props.Icom *
+		daggerboard_moi_frame_to_craft.transpose();
+
+	// Ballast
+	const T br = L.diameter_ballast / 2.0;
+	const T ballast_volume = 4.0 / 3.0 * pi * br * br * br;
+	const T ballast_mass = L.density_ballast * ballast_volume;
+	const v3 s_B_R_C{ 0, L.rear_hull_distance_root_daggerboard,
+		-(L.radial_distance_daggerboard + L.span_daggerboard +
+			L.diameter_ballast / 2) };
+
+	// Hull wall
+	const T mass_hull_outer =
+		volume_hollow_cylinder(L.inner_diameter_hull / 2,
+			L.outer_diameter_hull / 2, L.length_hull) *
+		L.density_hull_wall;
+
+	// Hull Innards
+	const T mass_hull_inner = volume_hollow_cylinder(T(0),
+					  L.inner_diameter_hull / 2,
+					  L.length_hull) *
+		L.density_hull_innards;
+
+	const v3 s_Hull_R_C = v3::UnitY() * L.length_hull / 2;
+
+	const v3 s_HCOM_R_C{ T(0), L.length_hull / 2, T(0) };
+
+	// Compute COM
+	// Rear point of craft is R
+	// COM is C
+	// Vector naming convention is s_point_P_relative_to_R_in_frame_F
+	const T craft_mass = mass_hull_inner + mass_hull_outer +
+		rudder_props.mass + daggerboard_props.mass + sail_props.mass +
+		ballast_mass;
+	const v3 s_C_R_C = (s_HCOM_R_C * (mass_hull_inner + mass_hull_outer) +
+				   s_RudCOM_R_C * rudder_props.mass +
+				   s_DagCOM_R_C * daggerboard_props.mass +
+				   s_SaiCOM_R_C * sail_props.mass +
+				   s_B_R_C * ballast_mass) /
+		craft_mass;
+
+	return s_C_R_C;
 }
 
 template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
