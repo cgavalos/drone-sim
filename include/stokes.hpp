@@ -50,6 +50,8 @@ wave_result<T> fifth_order_stokes_deep_water(
 	const T s1 = std::sin(1 * theta);
 	const T s2 = std::sin(2 * theta);
 	const T s3 = std::sin(3 * theta);
+	const T s4 = std::sin(4 * theta);
+	const T s5 = std::sin(5 * theta);
 
 	const T grad_factor = std::sqrt(k * k * k / g);
 	const T grad_x = k *
@@ -62,14 +64,19 @@ wave_result<T> fifth_order_stokes_deep_water(
 			12 * e2 * -s1 - 24 * -s1) *
 		eky / (24 * grad_factor);
 
-	const T B_22 = 1.0/2;
-    const T B_31 = -3.0/8;
-    const T B_42 = 1.0/3;
-    const T B_44 = 1.0/3;
-    const T B_53 = 99.0/128;
-    const T B_55 = 125.0/384;
+	const T B_22 = 1.0 / 2;
+	const T B_31 = -3.0 / 8;
+	const T B_42 = 1.0 / 3;
+	const T B_44 = 1.0 / 3;
+	const T B_53 = 99.0 / 128;
+	const T B_55 = 125.0 / 384;
 
-	const T d_eta_dx = eps*k*(2*B_22*eps*std::sin(2*omega*t - 2*k*x) + B_31*e2*(std::sin(omega*t - k*x) - 3*std::sin(3*omega*t - 3*k*x)) + e4*(3*B_53*std::sin(3*omega*t - 3*k*x) + 5*B_55*std::sin(5*omega*t - 5*k*x) - (B_53 + B_55)*std::sin(omega*t - k*x)) + 2*e3*(B_42*std::sin(2*omega*t - 2*k*x) + 2*B_44*std::sin(4*omega*t - 4*k*x)) + std::sin(omega*t - k*x));
+	const T d_eta_dx = eps * k *
+		(2 * B_22 * eps * -s2 + B_31 * e2 * (-s1 - 3 * -s3) +
+			e4 *
+				(3 * B_53 * -s3 + 5 * B_55 * -s5 -
+					(B_53 + B_55) * -s1) +
+			2 * e3 * (B_42 * -s2 + 2 * B_44 * -s4) + -s1);
 
 	return { k_eta / k, d_eta_dx, { grad_x, grad_y } };
 }
