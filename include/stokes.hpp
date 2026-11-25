@@ -61,7 +61,7 @@ wave_result<T> fifth_order_stokes_deep_water(
 			12 * e2 * -s1 - 24 * -s1) *
 		eky / (24 * grad_factor);
 
-	return { k_eta / k, { grad_x / grad_factor, grad_y / grad_factor } };
+	return { k_eta / k, { grad_x, grad_y } };
 }
 
 #endif
