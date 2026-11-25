@@ -27,7 +27,7 @@ std::vector<Eigen::Vector3f> make_cylinder(int n_panels)
 	return ret;
 }
 
-static double naca_0012[] = {
+static std::array<double, 132> naca_0012 = {
 	0.0000000,
 	0.0000000,
 	0.0005839,
@@ -178,7 +178,7 @@ std::vector<Eigen::Vector3f> make_foil(int divisor)
 {
 	std::vector<Eigen::Vector3f> ret;
 
-	int n_points = sizeof(naca_0012) / sizeof(naca_0012[0]) / 2;
+	int n_points = naca_0012.size() / 2;
 
 	for (int i = 0; i < n_points; i += divisor) {
 		int start = i;
@@ -285,6 +285,92 @@ std::vector<vertex_data> make_normal_cylinder(
 		pb(c, nbot);
 		pb(bot, nbot);
 		pb(d, nbot);
+	}
+
+	return ret;
+}
+
+std::vector<vertex_data> make_foil(
+	float chord, float span, Eigen::Vector4f color)
+{
+	std::vector<vertex_data> ret;
+
+	auto pb = [&ret, color](auto v, auto n) {
+		ret.push_back({
+			{ v.x(), v.y(), v.z() },
+			{ n.x(), n.y(), n.z() },
+			{ color.x(), color.y(), color.z(), color.w() },
+		});
+	};
+
+	int n_points = naca_0012.size() / 2;
+
+	for (int i = 0; i < n_points - 1; i++) {
+		int start = i;
+		int end = i + 1;
+
+		float x1 = naca_0012[start * 2];
+		float y1 = naca_0012[start * 2 + 1];
+
+		float x2 = naca_0012[end * 2];
+		float y2 = naca_0012[end * 2 + 1];
+
+		if (i == n_points - 2) {
+			y2 = 0;
+		}
+
+		Eigen::Vector3f a{ y1 * chord, -x1 * chord, span / 2 };
+		Eigen::Vector3f b{ y2 * chord, -x2 * chord, span / 2 };
+		Eigen::Vector3f c(b.x(), b.y(), -b.z());
+		Eigen::Vector3f d(a.x(), a.y(), -a.z());
+
+		float dy = y2 - y1;
+		float dx = x2 - x1;
+		Eigen::Vector3f n = Eigen::Vector3f{ dx, dy, 0 }.normalized();
+
+		Eigen::Vector3f t{ 0, 0, span / 2 };
+		Eigen::Vector3f nt{ 0, 0, 1 };
+		Eigen::Vector3f bot{ 0, 0, -span / 2 };
+		Eigen::Vector3f nb{ 0, 0, -1 };
+
+		Eigen::Vector3f ma{ -a.x(), a.y(), a.z() };
+		Eigen::Vector3f mb{ -b.x(), b.y(), b.z() };
+		Eigen::Vector3f mc(mb.x(), mb.y(), -mb.z());
+		Eigen::Vector3f md(ma.x(), ma.y(), -ma.z());
+
+		Eigen::Vector3f mn{ -n.x(), n.y(), n.z() };
+
+		pb(a, n);
+		pb(b, n);
+		pb(d, n);
+
+		pb(b, n);
+		pb(c, n);
+		pb(d, n);
+
+		pb(ma, mn);
+		pb(md, mn);
+		pb(mc, mn);
+
+		pb(ma, mn);
+		pb(mc, mn);
+		pb(mb, mn);
+
+		pb(t, nt);
+		pb(b, nt);
+		pb(a, nt);
+
+		pb(t, nt);
+		pb(ma, nt);
+		pb(mb, nt);
+
+		pb(bot, nb);
+		pb(d, nb);
+		pb(c, nb);
+
+		pb(bot, nb);
+		pb(mc, nb);
+		pb(md, nb);
 	}
 
 	return ret;

@@ -25,4 +25,7 @@ struct vertex_data {
 std::vector<vertex_data> make_normal_cylinder(
 	int n_panels, float D, float L, Eigen::Vector4f color);
 
+std::vector<vertex_data> make_foil(
+	float chord, float span, Eigen::Vector4f color);
+
 #endif
