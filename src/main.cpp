@@ -250,23 +250,29 @@ bool load_shader(GLuint &ui_shader, GLchar shader[], GLenum shader_type)
 
 GLchar vertex_source[] =
 	"uniform mat4 mvp;"
+	"uniform mat4 m;"
 	"attribute vec3 a_vertex;"
-	// "attribute vec3 a_normal;"
+	"attribute vec3 a_normal;"
 	"attribute vec4 a_color;"
 	"varying vec4 v_color;"
+	"varying vec3 v_normal;"
 	"void main(void) {"
 	"    v_color = a_color;"
+	"    v_normal = vec3(m * vec4(a_normal, 0.0));"
 	// "    vec4 tf = mvp * vec4(a_vertex, 1.0);"
 	"    gl_Position = mvp * vec4(a_vertex, 1.0);"
 	//"    gl_Position = tf;"
 	// "    gl_Position = vec4(tf.x / tf.w, tf.y / tf.w, -tf.z, 1.0);"
 	"}";
 
-GLchar fragment_source[] = "precision mediump float;"
-			   "varying vec4 v_color;"
-			   "void main(void) {"
-			   "    gl_FragColor = v_color;"
-			   "}";
+GLchar fragment_source[] =
+	"precision mediump float;"
+	"varying vec4 v_color;"
+	"varying vec3 v_normal;"
+	"void main(void) {"
+	// "    gl_FragColor = v_color;"
+	"    gl_FragColor = v_color * (v_normal.z/2.0 + 0.5);"
+	"}";
 
 bool glInit(app_state *as)
 {
@@ -355,12 +361,12 @@ bool glInit(app_state *as)
 	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(vertex_data),
 		reinterpret_cast<void *>(offsetof(vertex_data, a_position)));
 	glEnableVertexAttribArray(0);
-	// glVertexAttribPointer(1, 3, GL_FLOAT, GL_TRUE, sizeof(vertex_data),
-	// 	reinterpret_cast<void *>(offsetof(vertex_data, a_normal)));
-	// glEnableVertexAttribArray(1);
-	glVertexAttribPointer(1, 4, GL_FLOAT, GL_FALSE, sizeof(vertex_data),
-		reinterpret_cast<void *>(offsetof(vertex_data, a_color)));
+	glVertexAttribPointer(1, 3, GL_FLOAT, GL_TRUE, sizeof(vertex_data),
+		reinterpret_cast<void *>(offsetof(vertex_data, a_normal)));
 	glEnableVertexAttribArray(1);
+	glVertexAttribPointer(2, 4, GL_FLOAT, GL_FALSE, sizeof(vertex_data),
+		reinterpret_cast<void *>(offsetof(vertex_data, a_color)));
+	glEnableVertexAttribArray(2);
 
 	glUseProgram(as->program);
 
@@ -431,6 +437,8 @@ bool glRender(app_state *as)
 
 	auto loc = glGetUniformLocation(as->program, "mvp");
 	glUniformMatrix4fv(loc, 1, GL_FALSE, mvp.data());
+	auto locm = glGetUniformLocation(as->program, "m");
+	glUniformMatrix4fv(locm, 1, GL_FALSE, model.data());
 
 	glDrawArrays(GL_TRIANGLES, 0, 120);
 
