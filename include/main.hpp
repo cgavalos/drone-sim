@@ -124,10 +124,11 @@ template <class T> struct sim_state {
 	// Hull points for numerical buoyancy calculation
 	std::vector<diff_area<T> > *hull_body_points;
 
-	// "Stokes wavelength": 2 * pi / wavelength
-	T k;
-	// "Stokes wave height": k * wave height / 2
-	T eps;
+	T wave_period;
+	T wavelength;
+	T wave_height;
+	/// @brief In radians. Same convention as wind direction
+	T wave_direction;
 	// Gravitational acceleration
 	T g;
 
@@ -617,6 +618,54 @@ T angle_between(Eigen::Vector3<T> const &v1, Eigen::Vector3<T> const &v2)
 	return std::acos(v1.dot(v2) / v1.norm() / v2.norm());
 }
 
+template <class T> struct water_state {
+	Eigen::Vector3<T> normal;
+	Eigen::Vector3<T> velocity;
+	T clip_depth;
+	T density_factor;
+	T mean_fluid_speed;
+};
+
+template <class T>
+water_state<T> compute_water_state(T time, Eigen::Vector3<T> position,
+	T current_direction, T current_speed, T wave_direction, T wave_height,
+	T wavelength, T wave_period, T gravitational_acceleration)
+{
+	using v3 = Eigen::Vector3<T>;
+
+	const v3 water_velocity_inertial =
+		rotz(-current_direction) * -v3::UnitY() * current_speed;
+
+	const v3 wave_direction_vector = rotz(-wave_direction) * -v3::UnitY();
+
+	const T x = wave_direction_vector.dot(position);
+	const T y = position.z();
+	const Eigen::Vector2<T> wave_position{ x, y };
+
+	const T k = 2 * pi / wavelength;
+	const T eps = k * wave_height / 2;
+	const T omega = 2 * pi / wave_period;
+
+	// We're not clamping y even though we possibly should.
+	// We're taking the velocity beyond the top of the wave.
+	// We expect to sit very near the surface so this shouldn't matter.
+
+	const wave_result<T> res = fifth_order_stokes_deep_water(
+		wave_position, k, eps, gravitational_acceleration, omega, time);
+
+	water_state<T> ret;
+	ret.normal = (v3::UnitZ() - res.d_eta_dx * wave_direction_vector)
+			     .normalized();
+	ret.velocity = water_velocity_inertial +
+		wave_direction_vector * res.velocity.x() +
+		v3::UnitZ() * res.velocity.y();
+	// clip_depth = true_depth * cos(off_vertical_angle) = true_depth * normal.z()?
+	ret.clip_depth = (res.height - position.z()) * ret.normal.z();
+	ret.density_factor = T(1) / ret.normal.z();
+	ret.mean_fluid_speed = res.mean_fluid_speed;
+	return ret;
+}
+
 template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 {
 	using v3 = Eigen::Vector3<T>;
@@ -805,14 +854,19 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 			L.chord_sail, L.span_sail, *state.foil);
 
 	// TODO: Have this water velocity vary and account for wave velocity!
-	const v3 water_velocity_inertial =
-		rotz(-state.water_current_direction) * -v3::UnitY() *
-		state.water_current_speed;
+	// No single water velocity!
 	const v3 s_rudder_cof_craft = v3{ 0, L.rear_hull_distance_root_rudder,
 		-L.radial_distance_rudder - L.span_rudder / 2 } -
 		s_C_R_C;
+	const v3 rudder_cof_position_inertial =
+		state.position + state.attitude * s_rudder_cof_craft;
+	const water_state<T> rudder_water_state = compute_water_state(time,
+		rudder_cof_position_inertial, state.water_current_direction,
+		state.water_current_speed, state.wave_direction,
+		state.wave_height, state.wavelength, state.wave_period,
+		state.g);
 	const foil_contribution<T> rudder_contribution =
-		compute_foil_contribution(water_velocity_inertial,
+		compute_foil_contribution(rudder_water_state.velocity,
 			rudder_frame_to_craft, state.attitude, state.velocity,
 			state.angular_velocity, s_rudder_cof_craft,
 			state.density_seawater,
@@ -823,8 +877,15 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 		L.rear_hull_distance_root_daggerboard,
 		-L.radial_distance_daggerboard - L.span_daggerboard / 2 } -
 		s_C_R_C;
+	const v3 daggerboard_cof_position_inertial =
+		state.position + state.attitude * s_daggerboard_cof_craft;
+	const water_state<T> daggerboard_water_state = compute_water_state(time,
+		daggerboard_cof_position_inertial,
+		state.water_current_direction, state.water_current_speed,
+		state.wave_direction, state.wave_height, state.wavelength,
+		state.wave_period, state.g);
 	const foil_contribution<T> daggerboard_contribution =
-		compute_foil_contribution(water_velocity_inertial,
+		compute_foil_contribution(daggerboard_water_state.velocity,
 			daggerboard_frame_to_craft, state.attitude,
 			state.velocity, state.angular_velocity,
 			s_daggerboard_cof_craft, state.density_seawater,
@@ -835,8 +896,15 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	const v3 s_B_C_C = s_B_R_C - s_C_R_C;
 	const v3 ballast_velocity_inertial = state.velocity +
 		state.attitude * (state.angular_velocity.cross(s_B_C_C));
+	const v3 ballast_cof_position_inertial =
+		state.position + state.attitude * s_B_C_C;
+	const water_state<T> ballast_water_state = compute_water_state(time,
+		ballast_cof_position_inertial, state.water_current_direction,
+		state.water_current_speed, state.wave_direction,
+		state.wave_height, state.wavelength, state.wave_period,
+		state.g);
 	const v3 relative_velocity_ballast_inertial =
-		water_velocity_inertial - ballast_velocity_inertial;
+		ballast_water_state.velocity - ballast_velocity_inertial;
 	const T u_ballast = relative_velocity_ballast_inertial.norm();
 	const v3 ballast_drag_dir_inertial =
 		relative_velocity_ballast_inertial.normalized();
@@ -861,8 +929,13 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// Two components:
 	// Along axis
 	// Off axis
+	const water_state<T> hull_water_state = compute_water_state(time,
+		state.position, state.water_current_direction,
+		state.water_current_speed, state.wave_direction,
+		state.wave_height, state.wavelength, state.wave_period,
+		state.g);
 	const v3 relative_velocity_hull_inertial =
-		water_velocity_inertial - state.velocity;
+		hull_water_state.velocity - state.velocity;
 	const v3 relative_velocity_hull_craft =
 		state.attitude.inverse() * relative_velocity_hull_inertial;
 
@@ -909,32 +982,26 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// Buoyancy applies to all bodies technically but we'll only compute it for
 	// hull, rudder, daggerboard, and ballast.
 	// Hull
-	// NOTE!!!!!!!!!!!: Water normal varies and is dependent on the x,y position
-	// of the thing being measured! Ballast, hull, foils may not necessarily
-	// have the same normal!
-	const v3 water_normal = v3::UnitZ();
-	const T water_height_at_cylinder_center = 0;
-	const T cos_water_angle = water_normal.z(); // dot(water_normal, up)
-	const T clip_depth =
-		(water_height_at_cylinder_center - state.position.z()) *
-		cos_water_angle;
 
 	const v3 craft_forward = state.attitude * v3::UnitY();
 
-	const v3 cylinder_axis = craft_forward.dot(water_normal) < 0 ?
+	const v3 cylinder_axis = craft_forward.dot(hull_water_state.normal) <
+			0 ?
 		-craft_forward :
 		craft_forward;
 
-	const T off_vertical_angle = angle_between(cylinder_axis, water_normal);
+	const T off_vertical_angle =
+		angle_between(cylinder_axis, hull_water_state.normal);
 	const cylinder_plane_clip_result<T> clip_res =
-		non_unit_cylinder_plane_clip(clip_depth, L.outer_diameter_hull,
-			L.length_hull, off_vertical_angle,
-			cylinder_plane_clip_eps<T>());
+		non_unit_cylinder_plane_clip(hull_water_state.clip_depth,
+			L.outer_diameter_hull, L.length_hull,
+			off_vertical_angle, cylinder_plane_clip_eps<T>());
 
-	const v3 buoyancy_force_hull = water_normal * state.density_seawater *
-		state.g * clip_res.volume / cos_water_angle;
+	const v3 buoyancy_force_hull = hull_water_state.normal *
+		state.density_seawater * state.g * clip_res.volume *
+		hull_water_state.density_factor;
 
-	const v3 right = cylinder_axis.cross(water_normal);
+	const v3 right = cylinder_axis.cross(hull_water_state.normal);
 	const v3 com_up = right.cross(cylinder_axis);
 	const v3 origin_buoyancy_force = state.position +
 		cylinder_axis * clip_res.cov_x + com_up * clip_res.cov_y;
@@ -943,25 +1010,26 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 		(origin_buoyancy_force - state.position)
 			.cross(buoyancy_force_hull);
 
-	const v3 buoyancy_force_ballast = water_normal *
-		state.density_seawater * state.g * ballast_volume /
-		cos_water_angle;
+	const v3 buoyancy_force_ballast = ballast_water_state.normal *
+		state.density_seawater * state.g * ballast_volume *
+		ballast_water_state.density_factor;
 
 	const v3 buoyancy_moment_ballast = s_B_C_C.cross(
 		state.attitude.inverse() * buoyancy_force_ballast);
 
 	const T rudder_volume = rudder_props.mass / L.density_rudder;
-	const v3 buoyancy_force_rudder = water_normal * state.density_seawater *
-		state.g * rudder_volume / cos_water_angle;
+	const v3 buoyancy_force_rudder = rudder_water_state.normal *
+		state.density_seawater * state.g * rudder_volume *
+		rudder_water_state.density_factor;
 
 	const v3 buoyancy_moment_rudder = s_RudCOM_C_C.cross(
 		state.attitude.inverse() * buoyancy_force_rudder);
 
 	const T daggerboard_volume =
 		daggerboard_props.mass / L.density_daggerboard;
-	const v3 buoyancy_force_daggerboard = water_normal *
-		state.density_seawater * state.g * daggerboard_volume /
-		cos_water_angle;
+	const v3 buoyancy_force_daggerboard = daggerboard_water_state.normal *
+		state.density_seawater * state.g * daggerboard_volume *
+		daggerboard_water_state.density_factor;
 
 	const v3 buoyancy_moment_daggerboard = s_DagCOM_C_C.cross(
 		state.attitude.inverse() * buoyancy_force_daggerboard);

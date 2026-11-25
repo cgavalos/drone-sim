@@ -146,6 +146,8 @@ int main()
 
 	sim_state<T> state;
 
+	T t = 0;
+
 	const auto prospective_layout = standard_layout<T>(0.25f, 0.55f, 0.5f);
 
 	if (!prospective_layout.has_value()) {
@@ -156,11 +158,32 @@ int main()
 
 	state.layout = prospective_layout.value();
 
-	// Start dunked:
-	// state.position = v3::UnitZ() * -state.layout.outer_diameter_hull/2;
 	state.position = v3::Zero();
-	// state.velocity = v3::Zero();
-	state.velocity = v3::UnitY() * 0.5f + v3::UnitX() * 0.05f;
+
+	state.wave_period = average_sea_period;
+	state.wavelength = average_sea_wavelength;
+	state.wave_height = 0; // Max 18m
+	state.wave_direction = 0;
+
+	state.g = gravitational_acceleration;
+
+	state.dynamic_viscosity_air = dynamic_viscosity_air_18c;
+	state.density_air = density_air_18c;
+
+	state.dynamic_viscosity_seawater = dynamic_viscosity_seawater_18c;
+	state.density_seawater = density_seawater_18c;
+
+	state.wind_direction = 0;
+	state.wind_speed = 0;
+
+	const water_state<T> wstate = compute_water_state(t, state.position,
+		state.water_current_direction, state.water_current_speed,
+		state.wave_direction, state.wave_height, state.wavelength,
+		state.wave_period, state.g);
+
+	state.water_current_direction = state.wave_direction;
+	state.water_current_speed = wstate.mean_fluid_speed;
+
 	state.attitude = Eigen::Quaternion<T>::Identity();
 	state.angular_velocity = v3::Zero();
 
@@ -178,33 +201,16 @@ int main()
 
 	state.hull_body_points = nullptr;
 
-	const T lamb = average_sea_wavelength;
-	// const T H = 18.0f;
-	// const T k =
-	// const T eps = k * H / 2;
-	// const T g = 9.81;
-
-	state.k = 2 * M_PI / lamb;
-	state.eps = 0;
-	state.g = gravitational_acceleration;
-
-	state.dynamic_viscosity_air = dynamic_viscosity_air_18c;
-	state.density_air = density_air_18c;
-
-	state.dynamic_viscosity_seawater = dynamic_viscosity_seawater_18c;
-	state.density_seawater = density_seawater_18c;
-
-	state.wind_direction = 0;
-	state.wind_speed = 0;
-
-	state.water_current_direction = 0;
-	state.water_current_speed = 0;
-
 	state.foil = &foil;
+
+	// Start dunked:
+	// state.position = v3::UnitZ() * -state.layout.outer_diameter_hull/2;
+	// state.velocity = v3::Zero();
+	state.velocity = v3::UnitY() * 0.5f + v3::UnitX() * 0.05f;
+	// state.velocity = wstate.velocity;
 
 	const T h = 1e-3f;
 	const T t_end = 120.0f;
-	T t = 0;
 
 	// std::ofstream fo("checkup.csv");
 	std::ostream &fo = std::cout;

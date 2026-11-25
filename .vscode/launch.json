@@ -8,7 +8,7 @@
             "name": "Checkup",
             "type": "cppdbg",
             "request": "launch",
-            "program": "${workspaceFolder}/test-build/checkup",
+            "program": "${workspaceFolder}/test-build/checkup_dbg",
             "args": [],
             "stopAtEntry": false,
             "cwd": "${fileDirname}",

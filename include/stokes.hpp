@@ -7,6 +7,7 @@ template <class T> struct wave_result {
 	T height;
 	T d_eta_dx;
 	Eigen::Vector2<T> velocity;
+	T mean_fluid_speed;
 };
 
 /// @brief Wave position is: x = normal x position, y = height above mean
@@ -78,7 +79,9 @@ wave_result<T> fifth_order_stokes_deep_water(
 					(B_53 + B_55) * -s1) +
 			2 * e3 * (B_42 * -s2 + 2 * B_44 * -s4) + -s1);
 
-	return { k_eta / k, d_eta_dx, { grad_x, grad_y } };
+	const T mean_fluid_speed = (1 + e2 / 2 + e4 / 8) / std::sqrt(k / g);
+
+	return { k_eta / k, d_eta_dx, { grad_x, grad_y }, mean_fluid_speed };
 }
 
 #endif
