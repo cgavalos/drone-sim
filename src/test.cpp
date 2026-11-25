@@ -5,6 +5,7 @@
 #include "linalg.hpp"
 #include "naca0012.hpp"
 #include "cylinder_plane.hpp"
+#include "stokes.hpp"
 
 template <class T> bool close(v3<T> a, v3<T> b, T eps = 1e-6)
 {
@@ -641,10 +642,28 @@ void non_unit_cylinder_plane_test()
 	assert(close(r4.volume, total_volume / 2, 1e-8f));
 }
 
+void stokes_test()
+{
+	double k = 0.1;
+	double eps = 0.2;
+	double y = 0.3;
+	double omega = 0.4;
+	double t = 0.5;
+	double g = 0.6;
+	double x = 0.7;
+
+	const auto res = fifth_order_stokes_deep_water<double>(
+		{ x, y }, k, eps, g, omega, t);
+	std::cout << res.velocity.x() << "," << res.velocity.y() << "\n";
+	assert(close(res.velocity.x(), -2.005437467954351));
+	assert(close(res.velocity.y(), -0.06512270399736182));
+}
+
 int main(void)
 {
 	linalg_test();
 	airfoil_test();
 	cylinder_plane_test();
 	non_unit_cylinder_plane_test();
+	stokes_test();
 }

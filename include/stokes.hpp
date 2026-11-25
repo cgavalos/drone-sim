@@ -8,46 +8,58 @@ template <class T> struct wave_result {
 	Eigen::Vector2<T> velocity;
 };
 
-// Wave position is: x = normal x position, y = height above mean
-// wave function: [wave positions] -> [(wave height, wave velocity)]
-// wave positions are (x, y)
+/// @brief Wave position is: x = normal x position, y = height above mean
+/// wave function: [wave positions] -> [(wave height, wave velocity)]
+/// wave positions are (x, y)
+/// @tparam T
+/// @param wave_position
+/// @param k
+/// @param eps
+/// @param g
+/// @param omega
+/// @param t
+/// @return
 template <class T>
 wave_result<T> fifth_order_stokes_deep_water(
-	Eigen::Vector2<T> wave_position, T k, T eps, T g)
+	Eigen::Vector2<T> wave_position, T k, T eps, T g, T omega, T t)
 {
-	auto x = wave_position.x();
-	auto y = wave_position.y();
+	const auto x = wave_position.x();
+	const auto y = wave_position.y();
 
-	T c1 = std::cos(1 * k * x);
-	T c2 = std::cos(2 * k * x);
-	T c3 = std::cos(3 * k * x);
-	T c4 = std::cos(4 * k * x);
-	T c5 = std::cos(5 * k * x);
+	const T theta = k * x - omega * t;
 
-	T e2 = eps * eps;
-	T e3 = e2 * eps;
-	T e4 = e3 * eps;
-	T e5 = e4 * eps;
+	const T c1 = std::cos(1 * theta);
+	const T c2 = std::cos(2 * theta);
+	const T c3 = std::cos(3 * theta);
+	const T c4 = std::cos(4 * theta);
+	const T c5 = std::cos(5 * theta);
 
-	T k_eta = eps * c1 + e2 * c2 / 2 + e3 * (c3 - c1) * 3 / 8 +
+	const T e2 = eps * eps;
+	const T e3 = e2 * eps;
+	const T e4 = e3 * eps;
+	const T e5 = e4 * eps;
+
+	const T k_eta = eps * c1 + e2 * c2 / 2 + e3 * (c3 - c1) * 3 / 8 +
 		e4 * (c2 + c4) / 3 +
 		e5 * (-422 * c1 + 297 * c3 + 125 * c5) / 384;
 
-	T eky = std::exp(k * y);
-	T e2ky = eky * eky;
-	T e3ky = e2ky * eky;
+	const T eky = std::exp(k * y);
+	const T e2ky = eky * eky;
 
-	T s1 = std::sin(1 * k * x);
-	T s2 = std::sin(2 * k * x);
-	T s3 = std::sin(3 * k * x);
+	const T s1 = std::sin(1 * theta);
+	const T s2 = std::sin(2 * theta);
+	const T s3 = std::sin(3 * theta);
 
-	T grad_factor = std::sqrt(k * k * k / g);
-	T grad_x = -k * (1 + e2 / 2 + e4 / 8) + eps * eky * k * c1 -
-		e3 * eky * k * c1 / 2 + e4 * e2ky * k * c2 +
-		e5 * (-37 * eky * k * c1 / 24 + e3ky * 3 * k * c3 / 12);
-	T grad_y = eps * k * eky * s1 - e3 * k * eky * s1 / 2 +
-		e4 * k * e2ky * s2 +
-		e5 * (-37 * k * eky * s1 / 24 + 3 * k * e3ky * s3 / 12);
+	const T grad_factor = std::sqrt(k * k * k / g);
+	const T grad_x = k *
+		(e5 * (6 * e2ky * c3 - 37 * c1) * eky + 24 * e4 * e2ky * c2 -
+			3 * e4 - 12 * e3 * eky * c1 - 12 * e2 +
+			24 * eps * eky * c1 - 24) /
+		(24 * grad_factor);
+	const T grad_y = eps * k *
+		(e4 * (-6 * e2ky * -s3 + 37 * -s1) - 24 * e3 * eky * -s2 +
+			12 * e2 * -s1 - 24 * -s1) *
+		eky / (24 * grad_factor);
 
 	return { k_eta / k, { grad_x / grad_factor, grad_y / grad_factor } };
 }
