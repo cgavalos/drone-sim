@@ -158,8 +158,6 @@ int main()
 
 	state.layout = prospective_layout.value();
 
-	state.position = v3::Zero();
-
 	state.wave_period = average_sea_period;
 	state.wavelength = average_sea_wavelength;
 	state.wave_height = 1; // Max 18m
@@ -180,6 +178,8 @@ int main()
 		state.water_current_direction, state.water_current_speed,
 		state.wave_direction, state.wave_height, state.wavelength,
 		state.wave_period, state.g);
+
+	state.position = v3::UnitZ() * wstate.height;
 
 	state.water_current_direction = state.wave_direction;
 	state.water_current_speed = wstate.mean_fluid_speed;
@@ -205,9 +205,9 @@ int main()
 
 	// Start dunked:
 	// state.position = v3::UnitZ() * -state.layout.outer_diameter_hull/2;
-	// state.velocity = v3::Zero();
+	state.velocity = v3::Zero();
 	// state.velocity = v3::UnitY() * 0.5f + v3::UnitX() * 0.05f;
-	state.velocity = wstate.velocity;
+	// state.velocity = wstate.velocity;
 
 	const T h = 1e-3f;
 	const T t_end = 120.0f;

@@ -621,6 +621,7 @@ T angle_between(Eigen::Vector3<T> const &v1, Eigen::Vector3<T> const &v2)
 template <class T> struct water_state {
 	Eigen::Vector3<T> normal;
 	Eigen::Vector3<T> velocity;
+	T height;
 	T clip_depth;
 	T density_factor;
 	T mean_fluid_speed;
@@ -659,6 +660,7 @@ water_state<T> compute_water_state(T time, Eigen::Vector3<T> position,
 	ret.velocity = water_velocity_inertial +
 		wave_direction_vector * res.velocity.x() +
 		v3::UnitZ() * res.velocity.y();
+	ret.height = res.height;
 	// clip_depth = true_depth * cos(off_vertical_angle) = true_depth * normal.z()?
 	ret.clip_depth = (res.height - position.z()) * ret.normal.z();
 	ret.density_factor = T(1) / ret.normal.z();
