@@ -162,7 +162,7 @@ int main()
 
 	state.wave_period = average_sea_period;
 	state.wavelength = average_sea_wavelength;
-	state.wave_height = 0; // Max 18m
+	state.wave_height = 1; // Max 18m
 	state.wave_direction = 0;
 
 	state.g = gravitational_acceleration;
@@ -206,8 +206,8 @@ int main()
 	// Start dunked:
 	// state.position = v3::UnitZ() * -state.layout.outer_diameter_hull/2;
 	// state.velocity = v3::Zero();
-	state.velocity = v3::UnitY() * 0.5f + v3::UnitX() * 0.05f;
-	// state.velocity = wstate.velocity;
+	// state.velocity = v3::UnitY() * 0.5f + v3::UnitX() * 0.05f;
+	state.velocity = wstate.velocity;
 
 	const T h = 1e-3f;
 	const T t_end = 120.0f;
