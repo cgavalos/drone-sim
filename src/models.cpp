@@ -235,3 +235,57 @@ std::vector<Eigen::Vector3f> make_cube()
 	}
 	return cube_points;
 }
+
+std::vector<vertex_data> make_normal_cylinder(
+	int n_panels, float D, float L, Eigen::Vector4f color)
+{
+	std::vector<vertex_data> ret;
+
+	auto pb = [&ret, color](auto v, auto n) {
+		ret.push_back({
+			{ v.x(), v.y(), v.z() },
+			{ n.x(), n.y(), n.z() },
+			{ color.x(), color.y(), color.z(), color.w() },
+		});
+	};
+
+	float inc = 2 * M_PI / n_panels;
+	float R = D / 2;
+
+	for (int i = 0; i < n_panels; i++) {
+		float start = i * inc;
+		float end = i * inc + inc;
+
+		const Eigen::Vector3f a(
+			sinf(start) * R, L / 2, cosf(start) * R);
+		const Eigen::Vector3f na(sinf(start), 0, cosf(start));
+		const Eigen::Vector3f b(sinf(end) * R, L / 2, cosf(end) * R);
+		const Eigen::Vector3f nb(sinf(end), 0, cosf(end));
+		const Eigen::Vector3f c(a.x(), -a.y(), a.z());
+		const Eigen::Vector3f nc = na;
+		const Eigen::Vector3f d(b.x(), -b.y(), b.z());
+		const Eigen::Vector3f nd = nb;
+		const Eigen::Vector3f t{ 0, L / 2, 0 };
+		const Eigen::Vector3f nt{ 0, 1, 0 };
+		const Eigen::Vector3f bot = -t;
+		const Eigen::Vector3f nbot{ 0, -1, 0 };
+
+		pb(a, na);
+		pb(c, nc);
+		pb(d, nd);
+
+		pb(a, na);
+		pb(d, nd);
+		pb(b, nb);
+
+		pb(a, nt);
+		pb(b, nt);
+		pb(t, nt);
+
+		pb(c, nbot);
+		pb(bot, nbot);
+		pb(d, nbot);
+	}
+
+	return ret;
+}

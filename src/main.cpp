@@ -268,12 +268,6 @@ GLchar fragment_source[] = "precision mediump float;"
 			   "    gl_FragColor = v_color;"
 			   "}";
 
-struct vertex_data {
-	GLfloat a_position[3];
-	GLfloat a_normal[3];
-	GLfloat a_color[4];
-};
-
 bool glInit(app_state *as)
 {
 	(void)as;
@@ -329,31 +323,34 @@ bool glInit(app_state *as)
 
 	as->program = program;
 
-	vertex_data v1 = { { -0.5f, 0.25f, -0.5f }, { 0, -1, 0 },
-		{ 1.0f, 1.0f, 1.0f, 1.0f } };
-	vertex_data v2 = { { 0.5f, 0.25f, -0.5f }, { 0, -1, 0 },
-		{ 1.0f, 1.0f, 1.0f, 1.0f } };
-	vertex_data v3 = { { 0.0f, 0.25f, 0.5f }, { 0, -1, 0 },
-		{ 1.0f, 1.0f, 1.0f, 1.0f } };
-	vertex_data v4 = { { 0, 0.5f, 0 }, { 0, -1, 0 },
-		{ 0.0f, 1.0f, 1.0f, 1.0f } };
-	vertex_data v5 = { { 1, 0.5f, 0 }, { 0, -1, 0 },
-		{ 0.0f, 1.0f, 1.0f, 1.0f } };
-	vertex_data v6 = { { 0.5, 0.5f, 1 }, { 0, -1, 0 },
-		{ 0.0f, 1.0f, 1.0f, 1.0f } };
-	vertex_data v7 = { { -1, -0.25f, -1 }, { 0, -1, 0 },
-		{ 1.0f, 0.0f, 1.0f, 1.0f } };
-	vertex_data v8 = { { 0, -0.25f, -1 }, { 0, -1, 0 },
-		{ 1.0f, 0.0f, 1.0f, 1.0f } };
-	vertex_data v9 = { { -0.5, -0.25f, 0 }, { 0, -1, 0 },
-		{ 1.0f, 0.0f, 1.0f, 1.0f } };
+	std::vector<vertex_data> cylinder =
+		make_normal_cylinder(10, 1, 1, { 0.0f, 1.0f, 1.0f, 1.0f });
 
-	vertex_data vertexData[] = { v1, v2, v3, v4, v5, v6, v7, v8, v9 };
+	// vertex_data v1 = { { -0.5f, 0.25f, -0.5f }, { 0, -1, 0 },
+	// 	{ 1.0f, 1.0f, 1.0f, 1.0f } };
+	// vertex_data v2 = { { 0.5f, 0.25f, -0.5f }, { 0, -1, 0 },
+	// 	{ 1.0f, 1.0f, 1.0f, 1.0f } };
+	// vertex_data v3 = { { 0.0f, 0.25f, 0.5f }, { 0, -1, 0 },
+	// 	{ 1.0f, 1.0f, 1.0f, 1.0f } };
+	// vertex_data v4 = { { 0, 0.5f, 0 }, { 0, -1, 0 },
+	// 	{ 0.0f, 1.0f, 1.0f, 1.0f } };
+	// vertex_data v5 = { { 1, 0.5f, 0 }, { 0, -1, 0 },
+	// 	{ 0.0f, 1.0f, 1.0f, 1.0f } };
+	// vertex_data v6 = { { 0.5, 0.5f, 1 }, { 0, -1, 0 },
+	// 	{ 0.0f, 1.0f, 1.0f, 1.0f } };
+	// vertex_data v7 = { { -1, -0.25f, -1 }, { 0, -1, 0 },
+	// 	{ 1.0f, 0.0f, 1.0f, 1.0f } };
+	// vertex_data v8 = { { 0, -0.25f, -1 }, { 0, -1, 0 },
+	// 	{ 1.0f, 0.0f, 1.0f, 1.0f } };
+	// vertex_data v9 = { { -0.5, -0.25f, 0 }, { 0, -1, 0 },
+	// 	{ 1.0f, 0.0f, 1.0f, 1.0f } };
+
+	// vertex_data vertexData[] = { v1, v2, v3, v4, v5, v6, v7, v8, v9 };
 
 	glGenBuffers(1, &as->vbo_);
 	glBindBuffer(GL_ARRAY_BUFFER, as->vbo_);
-	glBufferData(GL_ARRAY_BUFFER, sizeof(vertexData), vertexData,
-		GL_STATIC_DRAW);
+	glBufferData(GL_ARRAY_BUFFER, cylinder.size() * sizeof(vertex_data),
+		cylinder.data(), GL_STATIC_DRAW);
 
 	glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(vertex_data),
 		reinterpret_cast<void *>(offsetof(vertex_data, a_position)));
@@ -435,7 +432,7 @@ bool glRender(app_state *as)
 	auto loc = glGetUniformLocation(as->program, "mvp");
 	glUniformMatrix4fv(loc, 1, GL_FALSE, mvp.data());
 
-	glDrawArrays(GL_TRIANGLES, 0, 9);
+	glDrawArrays(GL_TRIANGLES, 0, 120);
 
 	return true;
 }
