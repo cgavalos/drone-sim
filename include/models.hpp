@@ -28,4 +28,7 @@ std::vector<vertex_data> make_normal_cylinder(
 std::vector<vertex_data> make_foil(
 	float chord, float span, Eigen::Vector4f color);
 
+std::vector<vertex_data> make_normal_cube(
+	float side_length, Eigen::Vector4f color);
+
 #endif

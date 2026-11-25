@@ -375,3 +375,82 @@ std::vector<vertex_data> make_foil(
 
 	return ret;
 }
+
+std::vector<vertex_data> make_normal_cube(
+	float side_length, Eigen::Vector4f color)
+{
+	std::vector<vertex_data> ret;
+	float s = side_length / 2;
+	Eigen::Vector3f x = Eigen::Vector3f::UnitX();
+	Eigen::Vector3f y = Eigen::Vector3f::UnitY();
+	Eigen::Vector3f z = Eigen::Vector3f::UnitZ();
+
+	auto pb = [&ret, color](auto v, auto n) {
+		ret.push_back({
+			{ v.x(), v.y(), v.z() },
+			{ n.x(), n.y(), n.z() },
+			{ color.x(), color.y(), color.z(), color.w() },
+		});
+	};
+
+	Eigen::Vector3f v1{ -s, -s, -s };
+	Eigen::Vector3f v2{ s, -s, -s };
+	Eigen::Vector3f v3{ s, s, -s };
+	Eigen::Vector3f v4{ -s, s, -s };
+	Eigen::Vector3f v5{ -s, -s, s };
+	Eigen::Vector3f v6{ s, -s, s };
+	Eigen::Vector3f v7{ s, s, s };
+	Eigen::Vector3f v8{ -s, s, s };
+
+	pb(v1, -y);
+	pb(v2, -y);
+	pb(v6, -y);
+
+	pb(v1, -y);
+	pb(v6, -y);
+	pb(v5, -y);
+
+	pb(v1, -z);
+	pb(v3, -z);
+	pb(v2, -z);
+
+	pb(v1, -z);
+	pb(v4, -z);
+	pb(v3, -z);
+
+	pb(v1, -x);
+	pb(v8, -x);
+	pb(v4, -x);
+
+	pb(v1, -x);
+	pb(v5, -x);
+	pb(v8, -x);
+
+	//
+
+	pb(v4, y);
+	pb(v8, y);
+	pb(v7, y);
+
+	pb(v4, y);
+	pb(v7, y);
+	pb(v3, y);
+
+	pb(v5, z);
+	pb(v6, z);
+	pb(v7, z);
+
+	pb(v5, z);
+	pb(v7, z);
+	pb(v8, z);
+
+	pb(v2, x);
+	pb(v3, x);
+	pb(v7, x);
+
+	pb(v2, x);
+	pb(v7, x);
+	pb(v6, x);
+
+	return ret;
+}

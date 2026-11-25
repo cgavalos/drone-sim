@@ -272,7 +272,7 @@ GLchar fragment_source[] =
 	"varying vec3 v_normal;"
 	"void main(void) {"
 	// "    gl_FragColor = v_color;"
-	"    gl_FragColor = v_color * (v_normal.z/2.0 + 0.5);"
+	"    gl_FragColor = vec4(vec3(v_color) * (v_normal.z/2.0 + 0.5), v_color.w);"
 	"}";
 
 bool glInit(app_state *as)
@@ -283,6 +283,9 @@ bool glInit(app_state *as)
 	glEnable(GL_CULL_FACE);
 	glEnable(GL_DEPTH_TEST);
 	glDisable(GL_STENCIL_TEST);
+
+	glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+	glEnable(GL_BLEND);
 
 	GLuint vertex = 0;
 	GLuint fragment = 0;
@@ -333,8 +336,10 @@ bool glInit(app_state *as)
 	// std::vector<vertex_data> cylinder =
 	// 	make_normal_cylinder(20, 1, 1, { 0.0f, 1.0f, 1.0f, 1.0f });
 
+	// std::vector<vertex_data> cylinder =
+	// 	make_foil(1, 1, { 0.0f, 1.0f, 1.0f, 1.0f });
 	std::vector<vertex_data> cylinder =
-		make_foil(1, 1, { 0.0f, 1.0f, 1.0f, 1.0f });
+		make_normal_cube(1, { 0.0f, 1.0f, 1.0f, 1.0f });
 	as->tris = cylinder.size();
 	// vertex_data v1 = { { -0.5f, 0.25f, -0.5f }, { 0, -1, 0 },
 	// 	{ 1.0f, 1.0f, 1.0f, 1.0f } };
