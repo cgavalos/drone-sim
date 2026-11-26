@@ -654,7 +654,8 @@ water_state<T> compute_water_state(T time, Eigen::Vector3<T> position,
 			     .normalized();
 	ret.velocity = water_velocity_inertial +
 		wave_direction_vector * res.velocity.x() +
-		v3::UnitZ() * res.velocity.y();
+		v3::UnitZ() * res.velocity.y() +
+		wave_direction_vector * res.mean_fluid_speed;
 	ret.height = res.height;
 	// clip_depth = true_depth * cos(off_vertical_angle) = true_depth * normal.z()?
 	ret.clip_depth = (res.height - position.z()) * ret.normal.z();
