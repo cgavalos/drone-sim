@@ -925,8 +925,11 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// Two components:
 	// Along axis
 	// Off axis
+	const v3 s_hull_cof_craft = v3{ 0, L.length_hull / 2, 0 } - s_C_R_C;
+	const v3 hull_cof_position_inertial =
+		state.position + state.attitude * s_hull_cof_craft;
 	const water_state<T> hull_water_state = compute_water_state(time,
-		state.position, state.water_current_direction,
+		hull_cof_position_inertial, state.water_current_direction,
 		state.water_current_speed, state.wave_direction,
 		state.wave_height, state.wavelength, state.wave_period,
 		state.g);
