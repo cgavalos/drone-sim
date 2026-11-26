@@ -260,6 +260,20 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 		return SDL_APP_FAILURE;
 	}
 
+	if (!SDL_GL_SetAttribute(SDL_GL_MULTISAMPLEBUFFERS, 1)) {
+		SDL_LogCritical(SDL_LOG_CATEGORY_APPLICATION,
+			"Failed to set OpenGL multi sample buffers: %s\n",
+			SDL_GetError());
+		return SDL_APP_FAILURE;
+	}
+
+	if (!SDL_GL_SetAttribute(SDL_GL_MULTISAMPLESAMPLES, 16)) {
+		SDL_LogCritical(SDL_LOG_CATEGORY_APPLICATION,
+			"Failed to set OpenGL multi sample samples: %s\n",
+			SDL_GetError());
+		return SDL_APP_FAILURE;
+	}
+
 	if (!SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, 2)) {
 		SDL_LogCritical(SDL_LOG_CATEGORY_APPLICATION,
 			"Failed to set OpenGL major version: %s\n",
