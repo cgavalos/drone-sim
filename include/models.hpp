@@ -3,7 +3,6 @@
 
 #include <vector>
 #include <Eigen/Core>
-#include <SDL3/SDL_opengles2.h>
 
 // Fits within a cube of unit side length, symmetric axis along z.
 std::vector<Eigen::Vector3f> make_cylinder(int n_panels);
@@ -18,9 +17,9 @@ std::vector<Eigen::Vector3f> make_cube();
 std::vector<Eigen::Vector2d> foil_section();
 
 struct vertex_data {
-	GLfloat a_position[3];
-	GLfloat a_normal[3];
-	GLfloat a_color[4];
+	float a_position[3];
+	float a_normal[3];
+	float a_color[4];
 };
 
 std::vector<vertex_data> make_normal_cylinder(
