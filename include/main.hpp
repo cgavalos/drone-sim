@@ -558,7 +558,8 @@ foil_contribution<T> compute_foil_contribution(
 	const T re_foil =
 		fluid_density * u_fluid * chord / fluid_dynamic_viscosity;
 	// dot product of negative wind with forward foil vector
-	const T aoa_foil = std::acos(-drag_dir_air_planar.y());
+	constexpr T deg = M_PI / 180;
+	const T aoa_foil = std::acos(-drag_dir_air_planar.y()) / deg;
 
 	const T cl_foil = foil.cl(aoa_foil, re_foil);
 	const T cd_foil = foil.cd(aoa_foil, re_foil);
