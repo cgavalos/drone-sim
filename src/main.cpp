@@ -630,9 +630,12 @@ bool glRender(app_state *as)
 			glGetUniformLocation(as->program, "wave_direction");
 		glUniform1f(locwd, state.wave_direction);
 
-		m4 mvp = projection * view * m;
+		const m4 mvp = projection * view * m;
+		const m4 vp = projection * view;
 		auto loc = glGetUniformLocation(as->program, "mvp");
 		glUniformMatrix4fv(loc, 1, GL_FALSE, mvp.data());
+		auto locvp = glGetUniformLocation(as->program, "vp");
+		glUniformMatrix4fv(locvp, 1, GL_FALSE, vp.data());
 		auto locm = glGetUniformLocation(as->program, "m");
 		glUniformMatrix4fv(locm, 1, GL_FALSE, m.data());
 

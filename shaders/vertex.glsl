@@ -1,4 +1,5 @@
 uniform mat4 mvp;
+uniform mat4 vp;
 uniform mat4 m;
 uniform bool is_water;
 uniform float k;
@@ -64,6 +65,6 @@ void main(void) {
                 2.0 * e3 * (B_42 * -s2 + 2.0 * B_44 * -s4) + -s1);
 
         v_normal = normalize(vec3(0, 0, 1) - wave_direction_vector * d_eta_dx);
-        gl_Position = mvp * vec4(world_pos.x, world_pos.y, k_eta, 1.0) * m;
+        gl_Position = vp * vec4(world_pos.x, world_pos.y, k_eta / k, 1.0);
     }
 }
