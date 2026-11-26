@@ -15,7 +15,6 @@
 #include "stokes.hpp"
 #include "main.hpp"
 #include "models.hpp"
-#include "render.hpp"
 #include "constants.hpp"
 
 // Simulation numeric type
@@ -159,13 +158,12 @@ std::optional<craft_layout<T> > standard_layout(T sail_infill_fraction,
 	return layout;
 }
 
-template <class T> sim_state<T> default_sim_state(naca0012<T> &foil)
+template <class T>
+sim_state<T> default_sim_state(T start_time, naca0012<T> &foil)
 {
 	using v3 = Eigen::Vector3<T>;
 
 	sim_state<T> state;
-
-	T t = 0;
 
 	const auto prospective_layout = standard_layout<T>(0.25f, 0.55f, 0.5f);
 
@@ -177,9 +175,11 @@ template <class T> sim_state<T> default_sim_state(naca0012<T> &foil)
 
 	state.layout = prospective_layout.value();
 
-	state.wave_period = average_sea_period;
+	state.wave_period = high_sea_period;
 	state.wavelength = average_sea_wavelength;
-	state.wave_height = 0; // Max 18m
+	// TODO: At 18m this thing catches about three seconds of air!
+	// The pitch bobbing is far too bouncy. It needs dampening!
+	state.wave_height = 18; // Max 18m
 	state.wave_direction = 0;
 
 	state.g = gravitational_acceleration;
@@ -193,15 +193,8 @@ template <class T> sim_state<T> default_sim_state(naca0012<T> &foil)
 	state.wind_direction = 0;
 	state.wind_speed = 0;
 
-	const water_state<T> wstate = compute_water_state(t, state.position,
-		state.water_current_direction, state.water_current_speed,
-		state.wave_direction, state.wave_height, state.wavelength,
-		state.wave_period, state.g);
-
-	state.position = v3::UnitZ() * wstate.height;
-
-	state.water_current_direction = state.wave_direction;
-	state.water_current_speed = wstate.mean_fluid_speed;
+	state.water_current_direction = 0; // state.wave_direction;
+	state.water_current_speed = 0; // wstate.mean_fluid_speed;
 
 	state.attitude = Eigen::Quaternion<T>::Identity();
 	state.angular_velocity = v3::Zero();
@@ -210,13 +203,21 @@ template <class T> sim_state<T> default_sim_state(naca0012<T> &foil)
 	state.daggerboard_angle = 0;
 	state.sail_angle = 0;
 
+	const water_state<T> wstate = compute_water_state(start_time,
+		state.position, 0.0f, 0.0f, state.wave_direction,
+		state.wave_height, state.wavelength, state.wave_period,
+		state.g);
+
+	state.position = Eigen::Vector3f{ state.position.x(),
+		state.position.y(), wstate.height + state.s_COM_R_C().z() };
+
 	const T ballast_weight = 4.0 / 3.0 * pi *
 		std::pow(state.layout.diameter_ballast, 3) / 8 *
 		state.layout.density_ballast;
-	std::cerr
+	std::cout
 		<< "Ballast diameter: " << state.layout.diameter_ballast / inch
 		<< "in\n";
-	std::cerr << "Ballast weight: " << ballast_weight / lb << "lb\n";
+	std::cout << "Ballast weight: " << ballast_weight / lb << "lb\n";
 
 	state.hull_body_points = nullptr;
 
@@ -224,7 +225,7 @@ template <class T> sim_state<T> default_sim_state(naca0012<T> &foil)
 
 	// Start dunked:
 	// state.position = v3::UnitZ() * -state.layout.outer_diameter_hull/2;
-	state.velocity = v3::Zero();
+	state.velocity = v3::UnitY() * 0.0f;
 
 	return state;
 }
@@ -332,7 +333,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 	state->sim_time = 0.0f;
 	state->h = 1e-3;
 
-	state->state = default_sim_state<SNT>(state->foil);
+	state->state = default_sim_state<SNT>(state->sim_time, state->foil);
 
 	*appstate = state;
 
@@ -587,6 +588,55 @@ Eigen::Vector3f to3(Eigen::Vector4f v)
 	return { v.x(), v.y(), v.z() };
 }
 
+Eigen::Matrix4f perspective(float n, float f, float w, float h)
+{
+	Eigen::Matrix4f mat;
+	mat << 2 * n / w, 0, 0, 0, //
+		0, 2 * n / h, 0, 0, //
+		0, 0, (f + n) / (f - n), -2 * f * n / (f - n), //
+		0, 0, 1, 0;
+	return mat;
+}
+
+Eigen::Matrix4f simple_perspective(
+	float near, float far, float vfov, float aspect_ratio)
+{
+	float tanv = std::tan(vfov * (M_PI / 180) / 2);
+	float h = 2 * near * tanv;
+	float w = 2 * near * aspect_ratio * tanv;
+
+	return perspective(near, far, w, h);
+}
+
+Eigen::Matrix4f look_at(
+	Eigen::Vector3f at, Eigen::Vector3f from, Eigen::Vector3f up)
+{
+	auto f = (at - from).normalized();
+	auto r = f.cross(up).normalized();
+	auto u = r.cross(f).normalized();
+
+	Eigen::Matrix4f camera_to_world;
+	camera_to_world << r.x(), f.x(), u.x(), 0, //
+		r.y(), f.y(), u.y(), 0, //
+		r.z(), f.z(), u.z(), 0, //
+		0, 0, 0, 1;
+
+	Eigen::Matrix4f trans;
+	trans << 1, 0, 0, -from.x(), //
+		0, 1, 0, -from.y(), //
+		0, 0, 1, -from.z(), //
+		0, 0, 0, 1;
+
+	return camera_to_world.transpose() * trans;
+
+	// Eigen::Matrix4f ret;
+	// ret << r.x(), r.y(), r.z(), -from.x(),
+	// 	   f.x(), f.y(), f.z(), -from.y(),
+	// 	   u.x(), u.y(), u.z(), -from.z(),
+	// 	   0, 0, 0, 1;
+	// return ret;
+}
+
 bool glRender(app_state *as)
 {
 	using v3 = Eigen::Vector3f;
@@ -607,17 +657,19 @@ bool glRender(app_state *as)
 
 	const float current_time = SDL_GetTicks() / 1000.0f;
 
-	while (as->sim_time < current_time) {
+	while (as->sim_time < current_time * 1.0f) {
 		const rk4_result<float, sim_state<float> > res = rk4_step(
 			compute_sim_deriv<float>, as->sim_time, state, as->h);
+		(void)res;
 		as->sim_time = res.t;
 		as->state = res.y;
 	}
 
-	const float dist = 2;
+	// const float dist = 2;
 	const v3 camera_position =
-		// state.position +
-		v3{ 1, -1, 1 }.normalized() * dist;
+		// v3{10, 0, 10};
+		state.position + 
+		v3{ 1, -1, 1 }.normalized() * 3.0f;
 
 	const auto aspect_ratio = static_cast<float>(w) / h;
 
@@ -627,12 +679,12 @@ bool glRender(app_state *as)
 		0, 1, 0, 0, //
 		0, 0, 0, 1;
 	const m4 projection_to_clip =
-		simple_perspective(0.01, 100.0, 90.0, aspect_ratio);
+		simple_perspective(0.01, 1000.0, 90.0, aspect_ratio);
 	// Screen?/Clip? <- Camera
 	const m4 projection = projection_to_clip * camera_to_projection;
 	// Camera <- World
-	const m4 view =
-		look_at(v3::Zero(), camera_position, Eigen::Vector3f::UnitZ());
+	const m4 view = look_at(
+		state.position, camera_position, Eigen::Vector3f::UnitZ());
 
 	auto draw = [=](m4 m, GLint o, GLsizei ni) {
 		m4 mvp = projection * view * m;

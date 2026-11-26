@@ -137,6 +137,13 @@ std::optional<craft_layout<T> > standard_layout(T sail_infill_fraction,
 	return layout;
 }
 
+template <class T>
+std::ostream &operator<<(std::ostream &o, Eigen::Vector3<T> v)
+{
+	o << v.x() << "," << v.y() << "," << v.z();
+	return o;
+}
+
 int main()
 {
 	using T = float;
@@ -160,7 +167,7 @@ int main()
 
 	state.wave_period = average_sea_period;
 	state.wavelength = average_sea_wavelength;
-	state.wave_height = 1; // Max 18m
+	state.wave_height = 2; // Max 18m
 	state.wave_direction = 0;
 
 	state.g = gravitational_acceleration;
@@ -175,14 +182,13 @@ int main()
 	state.wind_speed = 0;
 
 	const water_state<T> wstate = compute_water_state(t, state.position,
-		state.water_current_direction, state.water_current_speed,
-		state.wave_direction, state.wave_height, state.wavelength,
-		state.wave_period, state.g);
+		T(0), T(0), state.wave_direction, state.wave_height,
+		state.wavelength, state.wave_period, state.g);
 
 	state.position = v3::UnitZ() * wstate.height;
 
-	state.water_current_direction = state.wave_direction;
-	state.water_current_speed = wstate.mean_fluid_speed;
+	state.water_current_direction = -M_PI_4; //state.wave_direction;
+	state.water_current_speed = 1.0f; //wstate.mean_fluid_speed;
 
 	state.attitude = Eigen::Quaternion<T>::Identity();
 	state.angular_velocity = v3::Zero();
@@ -219,6 +225,9 @@ int main()
 	output_state(fo, t, state);
 
 	while (t < t_end) {
+		if (t >= 2.0f) {
+			std::cout << "Large normal?\n";
+		}
 		assert(std::abs(state.attitude.norm() - 1) < 1e-6f);
 		const rk4_result<T, sim_state<T> > res =
 			rk4_step(compute_sim_deriv<T>, t, state, h);
