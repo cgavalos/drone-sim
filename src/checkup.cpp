@@ -165,9 +165,11 @@ int main()
 
 	state.layout = prospective_layout.value();
 
-	state.wave_period = average_sea_period;
+	state.wave_period = high_sea_period;
 	state.wavelength = average_sea_wavelength;
-	state.wave_height = 2; // Max 18m
+	// TODO: At 18m this thing catches about three seconds of air!
+	// The pitch bobbing is far too bouncy. It needs dampening!
+	state.wave_height = 15; // Max 18m
 	state.wave_direction = 0;
 
 	state.g = gravitational_acceleration;
@@ -181,14 +183,8 @@ int main()
 	state.wind_direction = 0;
 	state.wind_speed = 0;
 
-	const water_state<T> wstate = compute_water_state(t, state.position,
-		T(0), T(0), state.wave_direction, state.wave_height,
-		state.wavelength, state.wave_period, state.g);
-
-	state.position = v3::UnitZ() * wstate.height;
-
-	state.water_current_direction = -M_PI_4; //state.wave_direction;
-	state.water_current_speed = 1.0f; //wstate.mean_fluid_speed;
+	state.water_current_direction = 0; // state.wave_direction;
+	state.water_current_speed = 0; // wstate.mean_fluid_speed;
 
 	state.attitude = Eigen::Quaternion<T>::Identity();
 	state.angular_velocity = v3::Zero();
@@ -196,6 +192,13 @@ int main()
 	state.rudder_angle = 0;
 	state.daggerboard_angle = 0;
 	state.sail_angle = 0;
+
+	const water_state<T> wstate = compute_water_state(t, state.position,
+		0.0f, 0.0f, state.wave_direction, state.wave_height,
+		state.wavelength, state.wave_period, state.g);
+
+	state.position = Eigen::Vector3f{ state.position.x(),
+		state.position.y(), wstate.height + state.s_COM_R_C().z() };
 
 	const T ballast_weight = 4.0 / 3.0 * pi *
 		std::pow(state.layout.diameter_ballast, 3) / 8 *
@@ -225,9 +228,9 @@ int main()
 	output_state(fo, t, state);
 
 	while (t < t_end) {
-		if (t >= 2.0f) {
-			std::cout << "Large normal?\n";
-		}
+		// if (t >= 2.0f) {
+		// 	std::cout << "Large normal?\n";
+		// }
 		assert(std::abs(state.attitude.norm() - 1) < 1e-6f);
 		const rk4_result<T, sim_state<T> > res =
 			rk4_step(compute_sim_deriv<T>, t, state, h);

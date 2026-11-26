@@ -1057,6 +1057,8 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// TODO: Craft bobs forward and backward endlessly. Can we add some
 	// rotational damping?
 
+	// This hull fraction often results in the craft not floating properly.
+	// It sinks rather fast where I think it shouldn't. Perhaps I'm wrong.
 	const T total_hull_volume = M_PI * L.outer_diameter_hull *
 		L.outer_diameter_hull / 4 * L.length_hull;
 	const T hull_fraction = clip_res.volume / total_hull_volume;

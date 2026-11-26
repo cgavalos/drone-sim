@@ -14,6 +14,8 @@
 #include "rk4.hpp"
 #include "stokes.hpp"
 #include "main.hpp"
+
+static_assert(std::is_same_v<float, GLfloat>);
 #include "models.hpp"
 #include "constants.hpp"
 
@@ -53,6 +55,9 @@ struct app_state {
 
 	int water_offset;
 	int water_indices;
+
+	float wave_ramp_up_time;
+	float desired_wave_height;
 };
 
 static bool glInit(app_state *as);
@@ -65,7 +70,7 @@ std::optional<craft_layout<T> > standard_layout(T sail_infill_fraction,
 	T approximate_draft_to_diameter_ratio)
 {
 	craft_layout<T> layout;
-	layout.length_hull = 3 * foot;
+	layout.length_hull = 4 * foot;
 	layout.inner_diameter_hull = pvc_4in_schedule_40_inner_diameter;
 	layout.outer_diameter_hull = pvc_4in_schedule_40_outer_diameter;
 	layout.density_hull_wall = pvc_density;
@@ -73,15 +78,15 @@ std::optional<craft_layout<T> > standard_layout(T sail_infill_fraction,
 	layout.density_hull_innards = 0;
 
 	const T aspect_ratio = 5;
-	layout.span_sail = 3 * foot;
+	layout.span_sail = 2 * foot;
 	layout.chord_sail = layout.span_sail / aspect_ratio;
 	layout.radial_distance_sail = 3 * inch;
 
-	layout.span_rudder = 1.5 * foot;
+	layout.span_rudder = 1 * foot;
 	layout.chord_rudder = layout.span_rudder / aspect_ratio;
 	layout.radial_distance_rudder = 3 * inch;
 
-	layout.span_daggerboard = 2 * foot;
+	layout.span_daggerboard = 1.5 * foot;
 	layout.chord_daggerboard = layout.span_daggerboard / aspect_ratio;
 	layout.radial_distance_daggerboard = 3 * inch;
 
@@ -175,11 +180,11 @@ sim_state<T> default_sim_state(T start_time, naca0012<T> &foil)
 
 	state.layout = prospective_layout.value();
 
-	state.wave_period = high_sea_period;
+	state.wave_period = 4.5f;
 	state.wavelength = average_sea_wavelength;
 	// TODO: At 18m this thing catches about three seconds of air!
 	// The pitch bobbing is far too bouncy. It needs dampening!
-	state.wave_height = 18; // Max 18m
+	state.wave_height = 5; // Max 18m
 	state.wave_direction = 0;
 
 	state.g = gravitational_acceleration;
@@ -660,7 +665,6 @@ bool glRender(app_state *as)
 	while (as->sim_time < current_time * 1.0f) {
 		const rk4_result<float, sim_state<float> > res = rk4_step(
 			compute_sim_deriv<float>, as->sim_time, state, as->h);
-		(void)res;
 		as->sim_time = res.t;
 		as->state = res.y;
 	}
@@ -668,8 +672,7 @@ bool glRender(app_state *as)
 	// const float dist = 2;
 	const v3 camera_position =
 		// v3{10, 0, 10};
-		state.position + 
-		v3{ 1, -1, 1 }.normalized() * 3.0f;
+		state.position + v3{ 1, -1, 1 }.normalized() * 3.0f;
 
 	const auto aspect_ratio = static_cast<float>(w) / h;
 
