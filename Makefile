@@ -16,3 +16,6 @@ server:
 
 clean:
 	rm -rf build
+
+vertex:
+	python util/to_c_strs.py shaders/vertex.glsl > include/vertex.hpp

@@ -372,29 +372,14 @@ bool load_shader(GLuint &ui_shader, GLchar shader[], GLenum shader_type)
 	return false;
 }
 
-GLchar vertex_source[] =
-	"uniform mat4 mvp;"
-	"uniform mat4 m;"
-	"attribute vec3 a_vertex;"
-	"attribute vec3 a_normal;"
-	"attribute vec4 a_color;"
-	"varying vec4 v_color;"
-	"varying vec3 v_normal;"
-	"void main(void) {"
-	"    v_color = a_color;"
-	"    v_normal = vec3(m * vec4(a_normal, 0.0));"
-	// "    vec4 tf = mvp * vec4(a_vertex, 1.0);"
-	"    gl_Position = mvp * vec4(a_vertex, 1.0);"
-	//"    gl_Position = tf;"
-	// "    gl_Position = vec4(tf.x / tf.w, tf.y / tf.w, -tf.z, 1.0);"
-	"}";
+static_assert(std::is_same_v<char, GLchar>);
+#include "vertex.hpp"
 
 GLchar fragment_source[] =
 	"precision mediump float;"
 	"varying vec4 v_color;"
 	"varying vec3 v_normal;"
 	"void main(void) {"
-	// "    gl_FragColor = v_color;"
 	"    gl_FragColor = vec4(vec3(v_color) * (v_normal.z/2.0 + 0.5), v_color.w);"
 	"}";
 
@@ -486,6 +471,7 @@ bool glInit(app_state *as)
 		make_foil(L.chord_daggerboard, L.span_daggerboard, blue_slate);
 	std::vector<vertex_data> ballast =
 		make_normal_cube(L.diameter_ballast, iron_grey);
+	std::vector<vertex_data> water = make_plane(10, pacific_cyan);
 
 	std::vector<vertex_data> total;
 
@@ -509,8 +495,9 @@ bool glInit(app_state *as)
 	as->ballast_indices = ballast.size();
 	add_all(total, ballast);
 
-	as->water_indices = 0;
-	as->water_offset = 0;
+	as->water_offset = total.size();
+	as->water_indices = water.size();
+	add_all(total, water);
 
 	glGenBuffers(1, &as->vbo_);
 	glBindBuffer(GL_ARRAY_BUFFER, as->vbo_);
@@ -538,6 +525,16 @@ Eigen::Matrix4f trans(Eigen::Vector3f d)
 	trans << 1, 0, 0, d.x(), //
 		0, 1, 0, d.y(), //
 		0, 0, 1, d.z(), //
+		0, 0, 0, 1;
+	return trans;
+}
+
+Eigen::Matrix4f scale(Eigen::Vector3f s)
+{
+	Eigen::Matrix4f trans;
+	trans << s.x(), 0, 0, 0, //
+		0, s.y(), 0, 0, //
+		0, 0, s.z(), 0, //
 		0, 0, 0, 1;
 	return trans;
 }
@@ -604,6 +601,40 @@ bool glRender(app_state *as)
 		glUniformMatrix4fv(loc, 1, GL_FALSE, mvp.data());
 		auto locm = glGetUniformLocation(as->program, "m");
 		glUniformMatrix4fv(locm, 1, GL_FALSE, m.data());
+		auto locw = glGetUniformLocation(as->program, "is_water");
+		glUniform1i(locw, 0);
+		glDrawArrays(GL_TRIANGLES, o, ni);
+	};
+
+	auto draw_water = [=](m4 m, GLint o, GLsizei ni) {
+		const float k = 2 * pi / state.wavelength;
+		const float eps = k * state.wave_height / 2;
+		const float omega = 2 * pi / state.wave_period;
+
+		auto locw = glGetUniformLocation(as->program, "is_water");
+		glUniform1i(locw, 1);
+
+		auto lock = glGetUniformLocation(as->program, "k");
+		glUniform1f(lock, k);
+
+		auto loceps = glGetUniformLocation(as->program, "eps");
+		glUniform1f(loceps, eps);
+
+		auto locomega = glGetUniformLocation(as->program, "omega");
+		glUniform1f(locomega, omega);
+
+		auto loct = glGetUniformLocation(as->program, "t");
+		glUniform1f(loct, as->sim_time);
+
+		auto locwd =
+			glGetUniformLocation(as->program, "wave_direction");
+		glUniform1f(locwd, state.wave_direction);
+
+		m4 mvp = projection * view * m;
+		auto loc = glGetUniformLocation(as->program, "mvp");
+		glUniformMatrix4fv(loc, 1, GL_FALSE, mvp.data());
+		auto locm = glGetUniformLocation(as->program, "m");
+		glUniformMatrix4fv(locm, 1, GL_FALSE, m.data());
 
 		glDrawArrays(GL_TRIANGLES, o, ni);
 	};
@@ -660,6 +691,12 @@ bool glRender(app_state *as)
 
 	draw(hull_to_world * ballast_to_craft, as->ballast_offset,
 		as->ballast_indices);
+
+	const m4 plane_to_world =
+		trans({ state.position.x(), state.position.y(), 0 }) *
+		scale({ 20, 20, 20 });
+
+	draw_water(plane_to_world, as->water_offset, as->water_indices);
 
 	return true;
 }

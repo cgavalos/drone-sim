@@ -1,6 +1,5 @@
 #include "models.hpp"
 
-// Fits within a cube of unit side length, symmetric axis along z.
 std::vector<Eigen::Vector3f> make_cylinder(int n_panels)
 {
 	std::vector<Eigen::Vector3f> ret;
@@ -451,6 +450,43 @@ std::vector<vertex_data> make_normal_cube(
 	pb(v2, x);
 	pb(v7, x);
 	pb(v6, x);
+
+	return ret;
+}
+
+std::vector<vertex_data> make_plane(int num_squares, Eigen::Vector4f color)
+{
+	std::vector<vertex_data> ret;
+
+	auto pb = [&ret, color](Eigen::Vector3f v, Eigen::Vector3f n) {
+		ret.push_back({
+			{ v.x(), v.y(), v.z() },
+			{ n.x(), n.y(), n.z() },
+			{ color.x(), color.y(), color.z(), color.w() },
+		});
+	};
+
+	const Eigen::Vector3f n = Eigen::Vector3f::UnitZ();
+
+	for (int x = 0; x < num_squares; x++) {
+		for (int y = 0; y < num_squares; y++) {
+			float x1 = static_cast<float>(x) / num_squares - 0.5f;
+			float x2 =
+				static_cast<float>(x + 1) / num_squares - 0.5f;
+
+			float y1 = static_cast<float>(y) / num_squares - 0.5f;
+			float y2 =
+				static_cast<float>(y + 1) / num_squares - 0.5f;
+
+			pb({ x1, y1, 0 }, n);
+			pb({ x2, y1, 0 }, n);
+			pb({ x2, y2, 0 }, n);
+
+			pb({ x1, y1, 0 }, n);
+			pb({ x2, y2, 0 }, n);
+			pb({ x1, y2, 0 }, n);
+		}
+	}
 
 	return ret;
 }
