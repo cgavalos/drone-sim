@@ -179,7 +179,7 @@ template <class T> sim_state<T> default_sim_state(naca0012<T> &foil)
 
 	state.wave_period = average_sea_period;
 	state.wavelength = average_sea_wavelength;
-	state.wave_height = 1; // Max 18m
+	state.wave_height = 0; // Max 18m
 	state.wave_direction = 0;
 
 	state.g = gravitational_acceleration;
@@ -571,6 +571,22 @@ Eigen::Matrix4f enlarge(Eigen::Matrix3f rot)
 	return ret;
 }
 
+void log_v3(const char *name, Eigen::Vector3f v)
+{
+	SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "%s: %f, %f, %f\n", name,
+		v.x(), v.y(), v.z());
+}
+
+Eigen::Vector4f to4(Eigen::Vector3f v)
+{
+	return { v.x(), v.y(), v.z(), 1 };
+}
+
+Eigen::Vector3f to3(Eigen::Vector4f v)
+{
+	return { v.x(), v.y(), v.z() };
+}
+
 bool glRender(app_state *as)
 {
 	using v3 = Eigen::Vector3f;
@@ -589,10 +605,19 @@ bool glRender(app_state *as)
 		return false;
 	}
 
-	// auto t = SDL_GetTicks() / 1000.0f;
+	const float current_time = SDL_GetTicks() / 1000.0f;
+
+	while (as->sim_time < current_time) {
+		const rk4_result<float, sim_state<float> > res = rk4_step(
+			compute_sim_deriv<float>, as->sim_time, state, as->h);
+		as->sim_time = res.t;
+		as->state = res.y;
+	}
+
 	const float dist = 2;
 	const v3 camera_position =
-		state.position + v3{ 1, -1, 1 }.normalized() * dist;
+		// state.position +
+		v3{ 1, -1, 1 }.normalized() * dist;
 
 	const auto aspect_ratio = static_cast<float>(w) / h;
 
@@ -606,8 +631,8 @@ bool glRender(app_state *as)
 	// Screen?/Clip? <- Camera
 	const m4 projection = projection_to_clip * camera_to_projection;
 	// Camera <- World
-	const m4 view = look_at(
-		as->state.position, camera_position, Eigen::Vector3f::UnitZ());
+	const m4 view =
+		look_at(v3::Zero(), camera_position, Eigen::Vector3f::UnitZ());
 
 	auto draw = [=](m4 m, GLint o, GLsizei ni) {
 		m4 mvp = projection * view * m;
@@ -661,6 +686,11 @@ bool glRender(app_state *as)
 	const v3 s_o_r{ 0, state.layout.length_hull / 2, 0 };
 	const m4 hull_to_world = trans(state.position) *
 		enlarge(state.attitude.matrix()) * trans(s_r_com + s_o_r);
+
+	// log_v3("COM position", as->state.position);
+	// log_v3("COM rel. rear in craft", as->state.s_COM_R_C());
+	// log_v3("Hull center position", to3(hull_to_world * to4(v3::Zero())));
+	// log_v3("Time", v3{ as->sim_time, t, 0 });
 
 	draw(hull_to_world, as->hull_offset, as->hull_indices);
 

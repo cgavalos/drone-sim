@@ -1052,6 +1052,9 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	aan(buoyancy_force_rudder);
 	aan(buoyancy_force_daggerboard);
 
+	// TODO: Craft bobs forward and backward endlessly. Can we add some
+	// rotational damping?
+
 	step_minus_one<T> ret;
 	ret.inertial_forces = sail_contribution.inertial_force +
 		rudder_contribution.inertial_force +
