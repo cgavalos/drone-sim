@@ -1057,13 +1057,17 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// TODO: Craft bobs forward and backward endlessly. Can we add some
 	// rotational damping?
 
+	const T total_hull_volume = M_PI * L.outer_diameter_hull *
+		L.outer_diameter_hull / 4 * L.length_hull;
+	const T hull_fraction = clip_res.volume / total_hull_volume;
+
 	step_minus_one<T> ret;
 	ret.inertial_forces = sail_contribution.inertial_force +
 		rudder_contribution.inertial_force +
 		daggerboard_contribution.inertial_force + ballast_drag +
-		weight + drag_along_axis + drag_off_axis + buoyancy_force_hull +
-		buoyancy_force_ballast + buoyancy_force_rudder +
-		buoyancy_force_daggerboard;
+		weight + (drag_along_axis + drag_off_axis) * hull_fraction +
+		buoyancy_force_hull + buoyancy_force_ballast +
+		buoyancy_force_rudder + buoyancy_force_daggerboard;
 	ret.craft_moments = sail_contribution.body_moment +
 		rudder_contribution.body_moment +
 		daggerboard_contribution.body_moment + ballast_moment +
@@ -1120,10 +1124,10 @@ template <class T> Eigen::Vector3<T> sim_state<T>::s_COM_R_C() const
 		v3::UnitZ() * (L.radial_distance_sail + L.span_sail / 2) +
 		sail_frame_to_craft * v3::UnitY() *
 			(L.chord_sail / 4 - sail_props.com);
-	const m3 sail_moi_frame_to_craft =
-		sail_frame_to_craft * foil_moi_frame_to_foil_frame; // T^{CS}
-	const m3 sail_moi_in_craft = sail_moi_frame_to_craft * sail_props.Icom *
-		sail_moi_frame_to_craft.transpose();
+	// const m3 sail_moi_frame_to_craft =
+	// 	sail_frame_to_craft * foil_moi_frame_to_foil_frame; // T^{CS}
+	// const m3 sail_moi_in_craft = sail_moi_frame_to_craft * sail_props.Icom *
+	// 	sail_moi_frame_to_craft.transpose();
 
 	// Rudder
 	const symmetric_foil_mat_props<T> rudder_props = compute_foil_mat_props(
@@ -1133,10 +1137,6 @@ template <class T> Eigen::Vector3<T> sim_state<T>::s_COM_R_C() const
 		v3::UnitZ() * -(L.radial_distance_rudder + L.span_rudder / 2) +
 		rudder_frame_to_craft * v3::UnitY() *
 			(L.chord_rudder / 4 - rudder_props.com);
-	const m3 rudder_moi_frame_to_craft =
-		rudder_frame_to_craft * foil_moi_frame_to_foil_frame;
-	const m3 rudder_moi_in_craft = rudder_moi_frame_to_craft *
-		rudder_props.Icom * rudder_moi_frame_to_craft.transpose();
 
 	// Daggerboard
 	const symmetric_foil_mat_props<T> daggerboard_props =
@@ -1150,11 +1150,6 @@ template <class T> Eigen::Vector3<T> sim_state<T>::s_COM_R_C() const
 				L.span_daggerboard / 2) +
 		daggerboard_frame_to_craft * v3::UnitY() *
 			(L.chord_daggerboard / 4 - daggerboard_props.com);
-	const m3 daggerboard_moi_frame_to_craft =
-		daggerboard_frame_to_craft * foil_moi_frame_to_foil_frame;
-	const m3 daggerboard_moi_in_craft = daggerboard_moi_frame_to_craft *
-		daggerboard_props.Icom *
-		daggerboard_moi_frame_to_craft.transpose();
 
 	// Ballast
 	const T br = L.diameter_ballast / 2.0;
@@ -1175,8 +1170,6 @@ template <class T> Eigen::Vector3<T> sim_state<T>::s_COM_R_C() const
 					  L.inner_diameter_hull / 2,
 					  L.length_hull) *
 		L.density_hull_innards;
-
-	const v3 s_Hull_R_C = v3::UnitY() * L.length_hull / 2;
 
 	const v3 s_HCOM_R_C{ T(0), L.length_hull / 2, T(0) };
 
