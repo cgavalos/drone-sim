@@ -49,9 +49,13 @@ template <class T> T cylinder_plane_clip_eps()
 template <class T>
 cylinder_plane_clip_result<T> cylinder_plane_clip(T h1, T h2, T eps)
 {
-	assert(0 <= h1);
-	assert(h1 <= h2);
-	assert(h2 <= 2);
+	bool good = 0 <= h1 && h1 <= h2 && h2 <= 2;
+
+	if (!good) {
+		std::cerr << h1 << "," << h2 << "\n";
+	}
+
+	assert(good);
 	constexpr T pi = M_PI;
 	const T d = h2 - h1;
 	const T Q1 = std::sqrt(std::max(1 - (h2 - 1) * (h2 - 1), T(0)));
@@ -130,7 +134,7 @@ cylinder_plane_clip_result<T> non_unit_cylinder_plane_clip(
 	const T D = diameter;
 	const T L = length;
 	const T h = depth;
-	const T theta = std::clamp(off_vertical_angle, T(0), pi / 2);
+	const T theta = std::clamp(off_vertical_angle, T(pi / 180), pi / 2);
 
 	if (std::abs(theta - pi / 2) < 1e-3) {
 		// It's flat
