@@ -72,7 +72,7 @@ wave_result<T> fifth_order_stokes_deep_water(
 	const T B_53 = 99.0 / 128;
 	const T B_55 = 125.0 / 384;
 
-	const T d_eta_dx = eps * k *
+	const T d_eta_dx = eps *
 		(2 * B_22 * eps * -s2 + B_31 * e2 * (-s1 - 3 * -s3) +
 			e4 *
 				(3 * B_53 * -s3 + 5 * B_55 * -s5 -
