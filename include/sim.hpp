@@ -1379,7 +1379,14 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 		buoyancy_moment + buoyancy_moment_ballast +
 		buoyancy_moment_rudder + buoyancy_moment_daggerboard;
 
-	const T yaw_error = state.command_yaw - pyr.y();
+	const v3 command_forward = rotz(-state.command_yaw) * v3::UnitY();
+	const v3 command_forward_craft =
+		state.attitude.inverse() * command_forward;
+	const v3 command_forward_craft_flat =
+		v3{ command_forward_craft.x(), command_forward_craft.y(), 0 };
+	const T yaw_error = command_forward_craft_flat.cross(v3::UnitY()).z();
+	// This also works.
+	// const T yaw_error = std::atan2(command_forward_craft.x(), command_forward_craft.y());
 	const T yaw_error_derivative = state.angular_velocity.z();
 
 	const T yawing_torque = state.yaw_pid.p * yaw_error +
@@ -1387,7 +1394,7 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 		state.yaw_pid.d * yaw_error_derivative;
 
 	const T desired_torque_from_rudder =
-		yawing_torque + -moment_from_everything_minus_rudder.z();
+		-yawing_torque + -moment_from_everything_minus_rudder.z();
 
 	auto rudder_moment_func = [&](T angle) {
 		const m3 foil_frame_to_craft = rotz(angle);
@@ -1404,6 +1411,8 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 	const std::optional<T> rudder_desired_angle =
 		bisection(rudder_moment_func, -maximum_rudder_angle,
 			maximum_rudder_angle, T(1e-2 * deg));
+
+	// std::cerr << time << ": " << rudder_desired_angle.value_or(404 * deg) / deg << "\n";
 
 	const T rudder_angle_error =
 		rudder_desired_angle.value_or(state.rudder_angle) -
@@ -1432,8 +1441,6 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 	aan(inertial_forces);
 	aan(craft_moments);
 
-	(void)rudder_velocity;
-
 	const Eigen::Vector3<T> accel = inertial_forces / craft_mass;
 
 	const Eigen::Vector3<T> ang_accel = moi.inverse() *
@@ -1445,8 +1452,8 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 	ret.acceleration = accel;
 	ret.angular_velocity = state.angular_velocity;
 	ret.angular_acceleration = ang_accel,
-	// ret.rudder_angular_velocity = rudder_velocity;
-		ret.rudder_angular_velocity = 0;
+	ret.rudder_angular_velocity = rudder_velocity;
+	// ret.rudder_angular_velocity = 0;
 	ret.daggerboard_angular_velocity = daggerboard_velocity;
 	ret.sail_angular_velocity = 0;
 	ret.roll_error = roll_error;

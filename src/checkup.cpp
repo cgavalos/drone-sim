@@ -9,7 +9,7 @@
 
 void output_header(std::ostream &o)
 {
-	o << "t,x,y,z,vx,vy,vz,p,y,r,ss\n";
+	o << "t,x,y,z,vx,vy,vz,p,y,r,ss,cy,yei,ra\n";
 }
 
 template <class T>
@@ -27,7 +27,9 @@ void output_state(std::ostream &o, T time, sim_state<T> const &state)
 	const T sideslip = std::atan2(-v_in_craft.x(), v_in_craft.y());
 	std::vector<T> output{ time, state.position.x(), state.position.y(),
 		state.position.z(), state.velocity.x(), state.velocity.y(),
-		state.velocity.z(), pitch, yaw, roll, sideslip };
+		state.velocity.z(), pitch, yaw, roll, sideslip,
+		state.command_yaw, state.yaw_error_integrated,
+		state.rudder_angle };
 
 	o << output[0];
 
@@ -51,22 +53,28 @@ int main(int argc, char *argv[])
 	using T = float;
 	using v3 = Eigen::Vector3f;
 
-	if (argc != 4) {
-		std::cerr << "Usage: " << argv[0] << " p i d\n";
+	if (argc != 9) {
+		std::cerr << "Usage: " << argv[0]
+			  << " rotating v p i d yp yi yd\n";
 		exit(EXIT_FAILURE);
 	}
+
+	std::string rotating = argv[1];
+
+	bool is_rotating = rotating == "y";
 
 	naca0012<T> foil;
 
 	T t = 0;
 	sim_state<T> state = default_sim_state(t, foil);
 	state.rudder_angle = 0;
-	state.velocity = v3::UnitY() * 2.0f;
+	state.velocity = v3::UnitY() * std::stof(argv[2]);
 	state.command_roll = 0;
 	// 8 0.5 4 ok I guess
-	state.roll_pid = PID<float>{ std::stof(argv[1]), std::stof(argv[2]),
-		std::stof(argv[3]) };
-	state.yaw_pid = PID<float>{ 1, 0, 4 };
+	state.roll_pid = PID<float>{ std::stof(argv[3]), std::stof(argv[4]),
+		std::stof(argv[5]) };
+	state.yaw_pid = PID<float>{ std::stof(argv[6]), std::stof(argv[7]),
+		std::stof(argv[8]) };
 
 	const T h = 1e-3f;
 	const T t_end = 40.0f;
@@ -77,19 +85,21 @@ int main(int argc, char *argv[])
 	output_header(fo);
 	output_state(fo, t, state);
 
-	float omega = 1.0f;
+	float omega = 0.5f;
 	// float max_yaw = 10.0f * M_PI / 180;
 	float max_rudder_angle = 4.0f * M_PI / 180;
 
 	while (t < t_end) {
-		// if (t >= 2.0f) {
-		// 	std::cout << "Large normal?\n";
-		// }
 		assert(std::abs(state.attitude.norm() - 1) < 1e-6f);
-		// state.rudder_angle = std::sin(t * omega) * max_rudder_angle;
-		state.rudder_angle =
-			(1 - std::exp(-omega * t)) * max_rudder_angle;
-		// state.command_yaw = std::sin(omega * t) * max_yaw;
+
+		// float& quant = state.rudder_angle;
+		float &quant = state.command_yaw;
+
+		if (is_rotating) {
+			quant = std::sin(t * omega) * max_rudder_angle;
+		} else {
+			quant = (1 - std::exp(-omega * t)) * max_rudder_angle;
+		}
 
 		const rk4_result<T, sim_state<T> > res =
 			rk4_step(compute_sim_deriv<T>, t, state, h);
