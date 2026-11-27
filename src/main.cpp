@@ -13,11 +13,17 @@
 
 #include "rk4.hpp"
 #include "stokes.hpp"
-#include "main.hpp"
+#include "sim.hpp"
+#include "sim_setup.hpp"
+#include "eigen_util.hpp"
 
 static_assert(std::is_same_v<float, GLfloat>);
 #include "models.hpp"
 #include "constants.hpp"
+
+static_assert(std::is_same_v<char, GLchar>);
+#include "vertex.hpp"
+#include "fragment.hpp"
 
 // Simulation numeric type
 using SNT = float;
@@ -66,190 +72,6 @@ struct app_state {
 static bool glInit(app_state *as);
 static bool glRender(app_state *as);
 static void glQuit(app_state *as);
-
-template <class T>
-std::optional<craft_layout<T> > standard_layout(T sail_infill_fraction,
-	T rudder_daggerboard_infill_fraction,
-	T approximate_draft_to_diameter_ratio)
-{
-	const T pi = M_PI;
-
-	craft_layout<T> layout;
-	layout.length_hull = 3 * foot;
-	layout.inner_diameter_hull = pvc_4in_schedule_40_inner_diameter;
-	layout.outer_diameter_hull = pvc_4in_schedule_40_outer_diameter;
-	layout.density_hull_wall = pvc_density;
-
-	layout.density_hull_innards = 0;
-
-	const T aspect_ratio = 5;
-	layout.span_sail = 2 * foot;
-	layout.chord_sail = layout.span_sail / aspect_ratio;
-	layout.radial_distance_sail = 3 * inch;
-
-	layout.span_rudder = 1 * foot;
-	layout.chord_rudder = layout.span_rudder / aspect_ratio;
-	layout.radial_distance_rudder = 3 * inch;
-
-	layout.span_daggerboard = 1.5 * foot;
-	layout.chord_daggerboard = layout.span_daggerboard / aspect_ratio;
-	layout.radial_distance_daggerboard = 3 * inch;
-
-	layout.span_canard = 0.75 * foot;
-	layout.chord_canard = layout.span_rudder / aspect_ratio;
-	layout.radial_distance_canard = 3 * inch;
-
-	layout.rear_hull_distance_root_rudder = 3 * inch;
-	layout.rear_hull_distance_root_sail = 1.5 * foot;
-	layout.rear_hull_distance_root_daggerboard = 1.5 * foot;
-	layout.rear_hull_distance_root_canard = layout.length_hull - 3 * inch;
-
-	layout.density_sail = pla_density_average * sail_infill_fraction;
-	layout.density_daggerboard = layout.density_rudder =
-		layout.density_canard = pla_density_average *
-		rudder_daggerboard_infill_fraction;
-
-	const std::vector<Eigen::Vector2d> foil_profile = foil_section();
-	const symmetric_foil_mat_props<T> sail_props =
-		compute_foil_mat_props(foil_profile, layout.chord_sail,
-			layout.span_sail, layout.density_sail);
-	const symmetric_foil_mat_props<T> rudder_props =
-		compute_foil_mat_props(foil_profile, layout.chord_rudder,
-			layout.span_rudder, layout.density_rudder);
-	const symmetric_foil_mat_props<T> daggerboard_props =
-		compute_foil_mat_props(foil_profile, layout.chord_daggerboard,
-			layout.span_daggerboard, layout.density_daggerboard);
-	const symmetric_foil_mat_props<T> canard_props =
-		compute_foil_mat_props(foil_profile, layout.chord_canard,
-			layout.span_canard, layout.density_canard);
-
-	// calculate buoyant force
-	const T draft_height = approximate_draft_to_diameter_ratio *
-		layout.outer_diameter_hull;
-	// 0 depth = D/2 draft
-	// pos depth = more draft
-	// neg depth = less draft
-	const T depth = draft_height - layout.outer_diameter_hull / 2;
-	const T volume_draft = non_unit_cylinder_plane_clip(depth,
-		layout.outer_diameter_hull, layout.length_hull, T(M_PI_2),
-		cylinder_plane_clip_eps<T>())
-				       .volume;
-	const T buoyant_force = density_seawater_18c *
-		gravitational_acceleration *
-		(volume_draft + rudder_props.mass / layout.density_rudder +
-			daggerboard_props.mass / layout.density_daggerboard +
-			canard_props.mass / layout.density_canard);
-
-	// calculate weight
-	const T hull_mass =
-		volume_hollow_cylinder(layout.inner_diameter_hull / 2,
-			layout.outer_diameter_hull / 2, layout.length_hull) *
-		layout.density_hull_wall;
-	const T innard_mass = volume_hollow_cylinder(T(0),
-				      layout.inner_diameter_hull / 2,
-				      layout.length_hull) *
-		layout.density_hull_innards;
-	const T total_mass = hull_mass + innard_mass + sail_props.mass +
-		rudder_props.mass + daggerboard_props.mass + canard_props.mass;
-	const T weight = gravitational_acceleration * total_mass;
-
-	// weight should be less than buoyant force
-	if (weight >= buoyant_force) {
-		std::cerr << "Weighs " << weight << "N but only has "
-			  << buoyant_force << "N buoyancy to work with!\n";
-		return std::nullopt;
-	}
-
-	// add remaining weight with ballast
-	layout.density_ballast = lead_density;
-
-	const T ballast_weight = buoyant_force - weight;
-	// W = rho g V
-	// V = W / rho / g
-	const T ballast_volume = ballast_weight /
-		(layout.density_ballast - density_seawater_18c) /
-		gravitational_acceleration;
-	// V = 4/3 pi r^3
-	// r = cbrt(V/(4/3 pi))
-	const T ballast_radius = std::cbrt(ballast_volume / (4.0 / 3.0) / pi);
-
-	layout.diameter_ballast = ballast_radius * 2;
-
-	return layout;
-}
-
-template <class T>
-sim_state<T> default_sim_state(T start_time, naca0012<T> &foil)
-{
-	using v3 = Eigen::Vector3<T>;
-	const T pi = M_PI;
-	sim_state<T> state;
-
-	const auto prospective_layout = standard_layout<T>(0.25f, 0.55f, 0.5f);
-
-	if (!prospective_layout.has_value()) {
-		std::cerr
-			<< "Craft weighs too much! Adjust layout to allow for requested draft!\n";
-		exit(EXIT_FAILURE);
-	}
-
-	state.layout = prospective_layout.value();
-
-	state.wave_period = 4.5f;
-	state.wavelength = average_sea_wavelength;
-	// TODO: At 18m this thing catches about three seconds of air!
-	// The pitch bobbing is far too bouncy. It needs dampening!
-	state.wave_height = 0; // Max 18m
-	state.wave_direction = 0;
-
-	state.g = gravitational_acceleration;
-
-	state.dynamic_viscosity_air = dynamic_viscosity_air_18c;
-	state.density_air = density_air_18c;
-
-	state.dynamic_viscosity_seawater = dynamic_viscosity_seawater_18c;
-	state.density_seawater = density_seawater_18c;
-
-	state.wind_direction = 0;
-	state.wind_speed = 0;
-
-	state.water_current_direction = 0; // state.wave_direction;
-	state.water_current_speed = 0; // wstate.mean_fluid_speed;
-
-	state.attitude = Eigen::Quaternion<T>::Identity();
-	state.angular_velocity = v3::Zero();
-
-	// Positive rudder deflection should turn the craft right
-	state.rudder_angle = 10 * deg;
-	state.daggerboard_angle = 0;
-	state.sail_angle = 0;
-
-	const water_state<T> wstate = compute_water_state(start_time,
-		state.position, 0.0f, 0.0f, state.wave_direction,
-		state.wave_height, state.wavelength, state.wave_period,
-		state.g);
-
-	state.position = Eigen::Vector3f{ state.position.x(),
-		state.position.y(), wstate.height + state.s_COM_R_C().z() };
-
-	const T ballast_weight = 4.0 / 3.0 * pi *
-		std::pow(state.layout.diameter_ballast, 3) / 8 *
-		state.layout.density_ballast;
-	std::cout
-		<< "Ballast diameter: " << state.layout.diameter_ballast / inch
-		<< "in\n";
-	std::cout << "Ballast weight: " << ballast_weight / lb << "lb\n";
-
-	state.hull_body_points = nullptr;
-
-	state.foil = &foil;
-
-	// Start dunked:
-	// state.position = v3::UnitZ() * -state.layout.outer_diameter_hull/2;
-	state.velocity = v3::UnitY() * 0.0f;
-
-	return state;
-}
 
 // This will be called once before anything else. argc/argv work
 // like they always do. If this returns SDL_APP_CONTINUE, the app runs.
@@ -408,17 +230,6 @@ bool load_shader(GLuint &ui_shader, GLchar shader[], GLenum shader_type)
 	return false;
 }
 
-static_assert(std::is_same_v<char, GLchar>);
-#include "vertex.hpp"
-
-GLchar fragment_source[] =
-	"precision mediump float;"
-	"varying vec4 v_color;"
-	"varying vec3 v_normal;"
-	"void main(void) {"
-	"    gl_FragColor = vec4(vec3(v_color) * (v_normal.z/2.0 + 0.5), v_color.w);"
-	"}";
-
 void add_all(
 	std::vector<vertex_data> &dest, std::vector<vertex_data> const &source)
 {
@@ -561,107 +372,10 @@ bool glInit(app_state *as)
 	return true;
 }
 
-Eigen::Matrix4f trans(Eigen::Vector3f d)
-{
-	Eigen::Matrix4f trans;
-	trans << 1, 0, 0, d.x(), //
-		0, 1, 0, d.y(), //
-		0, 0, 1, d.z(), //
-		0, 0, 0, 1;
-	return trans;
-}
-
-Eigen::Matrix4f scale(Eigen::Vector3f s)
-{
-	Eigen::Matrix4f trans;
-	trans << s.x(), 0, 0, 0, //
-		0, s.y(), 0, 0, //
-		0, 0, s.z(), 0, //
-		0, 0, 0, 1;
-	return trans;
-}
-
-Eigen::Matrix4f rot(float ang, Eigen::Vector3f axis)
-{
-	Eigen::Matrix3f mat = Eigen::AngleAxisf(ang, axis).matrix();
-	Eigen::Matrix4f ret;
-	ret << mat(0, 0), mat(0, 1), mat(0, 2), 0, //
-		mat(1, 0), mat(1, 1), mat(1, 2), 0, //
-		mat(2, 0), mat(2, 1), mat(2, 2), 0, //
-		0, 0, 0, 1;
-	return ret;
-}
-
-Eigen::Matrix4f enlarge(Eigen::Matrix3f rot)
-{
-	Eigen::Matrix4f ret = Eigen::Matrix4f::Identity();
-	ret.block(0, 0, 3, 3) = rot;
-	return ret;
-}
-
 void log_v3(const char *name, Eigen::Vector3f v)
 {
 	SDL_LogInfo(SDL_LOG_CATEGORY_APPLICATION, "%s: %f, %f, %f\n", name,
 		v.x(), v.y(), v.z());
-}
-
-Eigen::Vector4f to4(Eigen::Vector3f v)
-{
-	return { v.x(), v.y(), v.z(), 1 };
-}
-
-Eigen::Vector3f to3(Eigen::Vector4f v)
-{
-	return { v.x(), v.y(), v.z() };
-}
-
-Eigen::Matrix4f perspective(float n, float f, float w, float h)
-{
-	Eigen::Matrix4f mat;
-	mat << 2 * n / w, 0, 0, 0, //
-		0, 2 * n / h, 0, 0, //
-		0, 0, (f + n) / (f - n), -2 * f * n / (f - n), //
-		0, 0, 1, 0;
-	return mat;
-}
-
-Eigen::Matrix4f simple_perspective(
-	float near, float far, float vfov, float aspect_ratio)
-{
-	float tanv = std::tan(vfov * (M_PI / 180) / 2);
-	float h = 2 * near * tanv;
-	float w = 2 * near * aspect_ratio * tanv;
-
-	return perspective(near, far, w, h);
-}
-
-Eigen::Matrix4f look_at(
-	Eigen::Vector3f at, Eigen::Vector3f from, Eigen::Vector3f up)
-{
-	auto f = (at - from).normalized();
-	auto r = f.cross(up).normalized();
-	auto u = r.cross(f).normalized();
-
-	Eigen::Matrix4f camera_to_world;
-	camera_to_world << r.x(), f.x(), u.x(), 0, //
-		r.y(), f.y(), u.y(), 0, //
-		r.z(), f.z(), u.z(), 0, //
-		0, 0, 0, 1;
-
-	Eigen::Matrix4f trans;
-	trans << 1, 0, 0, -from.x(), //
-		0, 1, 0, -from.y(), //
-		0, 0, 1, -from.z(), //
-		0, 0, 0, 1;
-
-	return camera_to_world.transpose() * trans;
-
-	// Eigen::Matrix4f ret;
-	// ret << r.x(), r.y(), r.z(), -from.x(),
-	// 	   f.x(), f.y(), f.z(), -from.y(),
-	// 	   u.x(), u.y(), u.z(), -from.z(),
-	// 	   0, 0, 0, 1;
-	// return ret;
 }
 
 bool glRender(app_state *as)

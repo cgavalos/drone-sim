@@ -2,7 +2,7 @@
 #include <fstream>
 #include <optional>
 
-#include "main.hpp"
+#include "sim.hpp"
 #include "rk4.hpp"
 #include "constants.hpp"
 
