@@ -56,6 +56,9 @@ struct app_state {
 	int water_offset;
 	int water_indices;
 
+	int canard_offset;
+	int canard_indices;
+
 	float wave_ramp_up_time;
 	float desired_wave_height;
 };
@@ -92,13 +95,19 @@ std::optional<craft_layout<T> > standard_layout(T sail_infill_fraction,
 	layout.chord_daggerboard = layout.span_daggerboard / aspect_ratio;
 	layout.radial_distance_daggerboard = 3 * inch;
 
+	layout.span_canard = 1 * foot;
+	layout.chord_canard = layout.span_rudder / aspect_ratio;
+	layout.radial_distance_canard = 3 * inch;
+
 	layout.rear_hull_distance_root_rudder = 3 * inch;
 	layout.rear_hull_distance_root_sail = 1.5 * foot;
 	layout.rear_hull_distance_root_daggerboard = 1.5 * foot;
+	layout.rear_hull_distance_root_canard = layout.length_hull - 3 * inch;
 
 	layout.density_sail = pla_density_average * sail_infill_fraction;
 	layout.density_daggerboard = layout.density_rudder =
-		pla_density_average * rudder_daggerboard_infill_fraction;
+		layout.density_canard = pla_density_average *
+		rudder_daggerboard_infill_fraction;
 
 	const std::vector<Eigen::Vector2d> foil_profile = foil_section();
 	const symmetric_foil_mat_props<T> sail_props =
@@ -110,6 +119,9 @@ std::optional<craft_layout<T> > standard_layout(T sail_infill_fraction,
 	const symmetric_foil_mat_props<T> daggerboard_props =
 		compute_foil_mat_props(foil_profile, layout.chord_daggerboard,
 			layout.span_daggerboard, layout.density_daggerboard);
+	const symmetric_foil_mat_props<T> canard_props =
+		compute_foil_mat_props(foil_profile, layout.chord_canard,
+			layout.span_canard, layout.density_canard);
 
 	// calculate buoyant force
 	const T draft_height = approximate_draft_to_diameter_ratio *
@@ -125,7 +137,8 @@ std::optional<craft_layout<T> > standard_layout(T sail_infill_fraction,
 	const T buoyant_force = density_seawater_18c *
 		gravitational_acceleration *
 		(volume_draft + rudder_props.mass / layout.density_rudder +
-			daggerboard_props.mass / layout.density_daggerboard);
+			daggerboard_props.mass / layout.density_daggerboard +
+			canard_props.mass / layout.density_canard);
 
 	// calculate weight
 	const T hull_mass =
@@ -137,7 +150,7 @@ std::optional<craft_layout<T> > standard_layout(T sail_infill_fraction,
 				      layout.length_hull) *
 		layout.density_hull_innards;
 	const T total_mass = hull_mass + innard_mass + sail_props.mass +
-		rudder_props.mass + daggerboard_props.mass;
+		rudder_props.mass + daggerboard_props.mass + canard_props.mass;
 	const T weight = gravitational_acceleration * total_mass;
 
 	// weight should be less than buoyant force
@@ -492,6 +505,8 @@ bool glInit(app_state *as)
 		make_foil(L.chord_rudder, L.span_rudder, blue_slate);
 	std::vector<vertex_data> daggerboard =
 		make_foil(L.chord_daggerboard, L.span_daggerboard, blue_slate);
+	std::vector<vertex_data> canard =
+		make_foil(L.chord_canard, L.span_canard, blue_slate);
 	std::vector<vertex_data> ballast =
 		make_normal_cube(L.diameter_ballast, iron_grey);
 	std::vector<vertex_data> water = make_plane(10, pacific_cyan);
@@ -521,6 +536,10 @@ bool glInit(app_state *as)
 	as->water_offset = total.size();
 	as->water_indices = water.size();
 	add_all(total, water);
+
+	as->canard_offset = total.size();
+	as->canard_indices = canard.size();
+	add_all(total, canard);
 
 	glGenBuffers(1, &as->vbo_);
 	glBindBuffer(GL_ARRAY_BUFFER, as->vbo_);
@@ -673,17 +692,20 @@ bool glRender(app_state *as)
 		as->state = res.y;
 	}
 
-	// const auto vtw = as->state.velocity_through_water_craft(as->sim_time);
+	const auto vtw = as->state.velocity_through_water_craft(as->sim_time);
 	// std::cout << vtw << "\n";
 	// std::cout << vtw.norm() << "\n";
 	// std::cout << as->state.velocity << "\n";
 	const v3 pyr = as->state.pyr() / deg;
 	std::cout << "Yaw: " << pyr.y() << "\n";
 	std::cout << "Roll: " << pyr.z() << "\n";
+	std::cout << "Rudder angle: " << as->state.rudder_angle / deg << "\n";
 	std::cout << "Daggerboard angle: " << as->state.daggerboard_angle / deg
 		  << "\n";
 	std::cout << "Desired daggerboard angle: "
 		  << desired_daggerboard_angle.value_or(404) / deg << "\n";
+	std::cout << "Off-keel velocity: " << vtw.x() << "\n";
+	std::cout << "Foward velocity: " << vtw.y() << "\n";
 	// Approx: -2.165 degree roll (left) when yawing with 1deg rudder deflection
 
 	// const float dist = 2;
@@ -788,6 +810,18 @@ bool glRender(app_state *as)
 
 	draw(hull_to_world * rudder_to_craft, as->rudder_offset,
 		as->rudder_indices);
+
+	const m4 canard_to_craft =
+		trans({ 0,
+			state.layout.rear_hull_distance_root_canard -
+				state.layout.length_hull / 2,
+			-state.layout.radial_distance_canard -
+				state.layout.span_canard / 2 }) *
+		// rot(0, v3::UnitZ()) *
+		trans({ 0, state.layout.chord_canard / 4, 0 });
+
+	draw(hull_to_world * canard_to_craft, as->canard_offset,
+		as->canard_indices);
 
 	const m4 daggerboard_to_craft =
 		trans({ 0,

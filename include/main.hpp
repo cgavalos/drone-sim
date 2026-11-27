@@ -70,14 +70,17 @@ template <class T> struct craft_layout {
 	T chord_rudder;
 	T chord_daggerboard;
 	T chord_sail;
+	T chord_canard;
 
 	T span_rudder;
 	T span_daggerboard;
 	T span_sail;
+	T span_canard;
 
 	T rear_hull_distance_root_rudder;
 	T rear_hull_distance_root_daggerboard;
 	T rear_hull_distance_root_sail;
+	T rear_hull_distance_root_canard;
 
 	// Positive
 	T radial_distance_rudder;
@@ -85,6 +88,8 @@ template <class T> struct craft_layout {
 	T radial_distance_daggerboard;
 	// Positive
 	T radial_distance_sail;
+	// Positive
+	T radial_distance_canard;
 
 	T diameter_ballast;
 	T density_ballast;
@@ -92,6 +97,7 @@ template <class T> struct craft_layout {
 	T density_sail;
 	T density_daggerboard;
 	T density_rudder;
+	T density_canard;
 };
 
 template <class T> struct diff_area {
@@ -803,6 +809,19 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	const m3 rudder_moi_in_craft = rudder_moi_frame_to_craft *
 		rudder_props.Icom * rudder_moi_frame_to_craft.transpose();
 
+	// Canard
+	const symmetric_foil_mat_props<T> canard_props = compute_foil_mat_props(
+		foil_profile, L.chord_canard, L.span_canard, L.density_canard);
+	const m3 canard_frame_to_craft = m3::Identity();
+	const v3 s_CanCOM_R_C = v3::UnitY() * L.rear_hull_distance_root_canard +
+		v3::UnitZ() * -(L.radial_distance_canard + L.span_canard / 2) +
+		canard_frame_to_craft * v3::UnitY() *
+			(L.chord_canard / 4 - canard_props.com);
+	const m3 canard_moi_frame_to_craft =
+		canard_frame_to_craft * foil_moi_frame_to_foil_frame;
+	const m3 canard_moi_in_craft = canard_moi_frame_to_craft *
+		canard_props.Icom * canard_moi_frame_to_craft.transpose();
+
 	// Daggerboard
 	const symmetric_foil_mat_props<T> daggerboard_props =
 		compute_foil_mat_props(foil_profile, L.chord_daggerboard,
@@ -864,22 +883,25 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// Vector naming convention is s_point_P_relative_to_R_in_frame_F
 	const T craft_mass = mass_hull_inner + mass_hull_outer +
 		rudder_props.mass + daggerboard_props.mass + sail_props.mass +
-		ballast_mass;
+		ballast_mass + canard_props.mass;
 	const v3 s_C_R_C = (s_HCOM_R_C * (mass_hull_inner + mass_hull_outer) +
 				   s_RudCOM_R_C * rudder_props.mass +
 				   s_DagCOM_R_C * daggerboard_props.mass +
 				   s_SaiCOM_R_C * sail_props.mass +
+				   s_CanCOM_R_C * canard_props.mass +
 				   s_B_R_C * ballast_mass) /
 		craft_mass;
 
 	// Compute MOI about craft COM
 	const v3 s_DagCOM_C_C = s_DagCOM_R_C - s_C_R_C;
 	const v3 s_RudCOM_C_C = s_RudCOM_R_C - s_C_R_C;
+	const v3 s_CanCOM_C_C = s_CanCOM_R_C - s_C_R_C;
 	const m3 moi = huygens(moi_hull_inner_craft, mass_hull_inner,
 			       v3{ s_Hull_R_C - s_C_R_C }) +
 		huygens(moi_hull_outer_craft, mass_hull_outer,
 			v3{ s_Hull_R_C - s_C_R_C }) +
 		huygens(rudder_moi_in_craft, rudder_props.mass, s_RudCOM_C_C) +
+		huygens(canard_moi_in_craft, canard_props.mass, s_CanCOM_C_C) +
 		huygens(daggerboard_moi_in_craft, daggerboard_props.mass,
 			s_DagCOM_C_C) +
 		huygens(sail_moi_in_craft, sail_props.mass,
@@ -919,6 +941,24 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 			state.density_seawater,
 			state.dynamic_viscosity_seawater, L.chord_rudder,
 			L.span_rudder, *state.foil);
+
+	const v3 s_canard_cof_craft = v3{ 0, L.rear_hull_distance_root_canard,
+		-L.radial_distance_canard - L.span_canard / 2 } -
+		s_C_R_C;
+	const v3 canard_cof_position_inertial =
+		state.position + state.attitude * s_canard_cof_craft;
+	const water_state<T> canard_water_state = compute_water_state(time,
+		canard_cof_position_inertial, state.water_current_direction,
+		state.water_current_speed, state.wave_direction,
+		state.wave_height, state.wavelength, state.wave_period,
+		state.g);
+	const foil_contribution<T> canard_contribution =
+		compute_foil_contribution(canard_water_state.velocity,
+			canard_frame_to_craft, state.attitude, state.velocity,
+			state.angular_velocity, s_canard_cof_craft,
+			state.density_seawater,
+			state.dynamic_viscosity_seawater, L.chord_canard,
+			L.span_canard, *state.foil);
 
 	const v3 s_daggerboard_cof_craft = v3{ 0,
 		L.rear_hull_distance_root_daggerboard,
@@ -1075,6 +1115,14 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	const v3 buoyancy_moment_rudder = s_RudCOM_C_C.cross(
 		state.attitude.inverse() * buoyancy_force_rudder);
 
+	const T canard_volume = canard_props.mass / L.density_canard;
+	const v3 buoyancy_force_canard = canard_water_state.normal *
+		state.density_seawater * state.g * canard_volume *
+		canard_water_state.density_factor;
+
+	const v3 buoyancy_moment_canard = s_CanCOM_C_C.cross(
+		state.attitude.inverse() * buoyancy_force_canard);
+
 	const T daggerboard_volume =
 		daggerboard_props.mass / L.density_daggerboard;
 	const v3 buoyancy_force_daggerboard = daggerboard_water_state.normal *
@@ -1101,6 +1149,7 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	aan(buoyancy_force_hull);
 	aan(buoyancy_force_ballast);
 	aan(buoyancy_force_rudder);
+	aan(buoyancy_force_canard);
 	aan(buoyancy_force_daggerboard);
 
 	// TODO: Craft bobs forward and backward endlessly. Can we add some
@@ -1137,6 +1186,7 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	const v3 moment_from_everything_minus_daggerboard =
 		sail_contribution.body_moment +
 		rudder_contribution.body_moment +
+		canard_contribution.body_moment +
 		// daggerboard_contribution.body_moment +
 		ballast_moment + buoyancy_moment + buoyancy_moment_ballast +
 		buoyancy_moment_rudder + buoyancy_moment_daggerboard;
@@ -1207,22 +1257,26 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	step_minus_one<T> ret;
 	ret.inertial_forces = sail_contribution.inertial_force +
 		rudder_contribution.inertial_force +
+		canard_contribution.inertial_force +
 		daggerboard_contribution.inertial_force + ballast_drag +
 		weight + (drag_along_axis + drag_off_axis) * hull_fraction +
 		buoyancy_force_hull + buoyancy_force_ballast +
-		buoyancy_force_rudder + buoyancy_force_daggerboard +
-		motor_force;
+		buoyancy_force_rudder + buoyancy_force_canard +
+		buoyancy_force_daggerboard + motor_force;
 	ret.craft_moments = sail_contribution.body_moment +
 		rudder_contribution.body_moment +
+		canard_contribution.body_moment +
 		daggerboard_contribution.body_moment + ballast_moment +
 		buoyancy_moment + buoyancy_moment_ballast +
-		buoyancy_moment_rudder + buoyancy_moment_daggerboard;
+		buoyancy_moment_rudder + buoyancy_moment_canard +
+		buoyancy_moment_daggerboard;
 	ret.rudder_angular_velocity = 0;
 	ret.sail_angular_velocity = 0;
 	ret.daggerboard_angular_velocity = final_vel;
 
 	const v3 drag_only = sail_contribution.inertial_force +
 		rudder_contribution.inertial_force +
+		canard_contribution.inertial_force +
 		daggerboard_contribution.inertial_force + ballast_drag +
 		drag_along_axis + drag_off_axis;
 
