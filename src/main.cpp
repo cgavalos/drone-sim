@@ -95,7 +95,7 @@ std::optional<craft_layout<T> > standard_layout(T sail_infill_fraction,
 	layout.chord_daggerboard = layout.span_daggerboard / aspect_ratio;
 	layout.radial_distance_daggerboard = 3 * inch;
 
-	layout.span_canard = 1 * foot;
+	layout.span_canard = 0.75 * foot;
 	layout.chord_canard = layout.span_rudder / aspect_ratio;
 	layout.radial_distance_canard = 3 * inch;
 
@@ -220,7 +220,7 @@ sim_state<T> default_sim_state(T start_time, naca0012<T> &foil)
 	state.angular_velocity = v3::Zero();
 
 	// Positive rudder deflection should turn the craft right
-	state.rudder_angle = 1 * deg;
+	state.rudder_angle = 10 * deg;
 	state.daggerboard_angle = 0;
 	state.sail_angle = 0;
 
