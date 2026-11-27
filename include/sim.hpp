@@ -1193,12 +1193,16 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// Here's the computed moment from everything minus the daggerboard.
 	// We should counter this (the craft roll component anyway).
 
+	// const int integer_time = time;
+	// const T target_roll = (integer_time % 3 - 1) * deg;
+
 	const T target_roll = 0;
 	const T roll_p = 4;
 	const T roll_error = target_roll - pyr.z();
 	const T righting_torque = roll_error * roll_p;
 
-	const T damping_constant = 5;
+	const T damping_fraction_p = 4;
+	const T damping_constant = roll_p * damping_fraction_p;
 	const T damping_torque = -state.angular_velocity.y() * damping_constant;
 
 	const T desired_torque_from_daggerboard = righting_torque +

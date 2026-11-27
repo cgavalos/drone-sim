@@ -121,7 +121,6 @@ template <class T>
 sim_state<T> default_sim_state(T start_time, naca0012<T> &foil)
 {
 	using v3 = Eigen::Vector3<T>;
-	const T pi = M_PI;
 	sim_state<T> state;
 
 	const auto prospective_layout = standard_layout<T>(0.25f, 0.55f, 0.5f);
@@ -171,13 +170,13 @@ sim_state<T> default_sim_state(T start_time, naca0012<T> &foil)
 	state.position = Eigen::Vector3f{ state.position.x(),
 		state.position.y(), wstate.height + state.s_COM_R_C().z() };
 
-	const T ballast_weight = 4.0 / 3.0 * pi *
-		std::pow(state.layout.diameter_ballast, 3) / 8 *
-		state.layout.density_ballast;
-	std::cout
-		<< "Ballast diameter: " << state.layout.diameter_ballast / inch
-		<< "in\n";
-	std::cout << "Ballast weight: " << ballast_weight / lb << "lb\n";
+	// const T ballast_weight = 4.0 / 3.0 * pi *
+	// 	std::pow(state.layout.diameter_ballast, 3) / 8 *
+	// 	state.layout.density_ballast;
+	// std::cerr
+	// 	<< "Ballast diameter: " << state.layout.diameter_ballast / inch
+	// 	<< "in\n";
+	// std::cerr << "Ballast weight: " << ballast_weight / lb << "lb\n";
 
 	state.hull_body_points = nullptr;
 
