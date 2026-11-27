@@ -1384,7 +1384,16 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 		state.attitude.inverse() * command_forward;
 	const v3 command_forward_craft_flat =
 		v3{ command_forward_craft.x(), command_forward_craft.y(), 0 };
-	const T yaw_error = command_forward_craft_flat.cross(v3::UnitY()).z();
+
+	auto nice_sqrt = [](auto f) {
+		if (f >= 0) {
+			return std::sqrt(f);
+		}
+
+		return -std::sqrt(-f);
+	};
+	const T yaw_error =
+		nice_sqrt(command_forward_craft_flat.cross(v3::UnitY()).z());
 	// This also works.
 	// const T yaw_error = std::atan2(command_forward_craft.x(), command_forward_craft.y());
 	const T yaw_error_derivative = state.angular_velocity.z();
