@@ -55,6 +55,9 @@ template <class T> struct sim_deriv {
 	T daggerboard_angular_velocity;
 	T sail_angular_velocity;
 
+	T roll_error;
+	T yaw_error;
+
 	sim_deriv<T> operator+(sim_deriv<T> o);
 	sim_deriv<T> operator*(T f);
 };
@@ -106,6 +109,12 @@ template <class T> struct diff_area {
 	T area;
 };
 
+template <class T> struct PID {
+	T p;
+	T i;
+	T d;
+};
+
 template <class T> struct sim_state {
 	// Stored in inertial coordinates.
 	Eigen::Vector3<T> position;
@@ -122,6 +131,15 @@ template <class T> struct sim_state {
 	T daggerboard_angle;
 	// Rotates around craft up axis. Positive is counter-clockwise.
 	T sail_angle;
+
+	T command_yaw;
+	T command_roll;
+
+	PID<T> yaw_pid;
+	PID<T> roll_pid;
+
+	T roll_error_integrated;
+	T yaw_error_integrated;
 
 	craft_layout<T> layout;
 
@@ -177,6 +195,8 @@ sim_state<T> sim_state<T>::operator+(sim_deriv<T> deriv) const
 	ret.daggerboard_angle =
 		daggerboard_angle + deriv.daggerboard_angular_velocity;
 	ret.sail_angle = sail_angle + deriv.sail_angular_velocity;
+	ret.roll_error_integrated = roll_error_integrated + deriv.roll_error;
+	ret.yaw_error_integrated = yaw_error_integrated + deriv.yaw_error;
 	return ret;
 }
 
@@ -187,27 +207,17 @@ template <class T> sim_deriv<T> sim_deriv<T>::operator+(sim_deriv<T> o)
 		angular_acceleration + o.angular_acceleration,
 		rudder_angular_velocity + o.rudder_angular_velocity,
 		daggerboard_angular_velocity + o.daggerboard_angular_velocity,
-		sail_angular_velocity + o.sail_angular_velocity };
+		sail_angular_velocity + o.sail_angular_velocity,
+		roll_error + o.roll_error, yaw_error + o.yaw_error };
 }
 
 template <class T> sim_deriv<T> sim_deriv<T>::operator*(T f)
 {
 	return { velocity * f, acceleration * f, angular_velocity * f,
 		angular_acceleration * f, rudder_angular_velocity * f,
-		daggerboard_angular_velocity * f, sail_angular_velocity * f };
+		daggerboard_angular_velocity * f, sail_angular_velocity * f,
+		roll_error * f, yaw_error * f };
 }
-
-template <class T> struct step_minus_one {
-	Eigen::Vector3<T> inertial_forces;
-	Eigen::Vector3<T> craft_moments;
-
-	T rudder_angular_velocity;
-	T daggerboard_angular_velocity;
-	T sail_angular_velocity;
-
-	T mass;
-	Eigen::Matrix3<T> inertia;
-};
 
 template <class T>
 Eigen::Vector3<T> compute_numerical_buoyancy(sim_state<T> state)
@@ -716,9 +726,134 @@ std::optional<T> bisection(F zero_func, T low, T high, T eps)
 	return (low + high) / 2;
 }
 
-std::optional<float> desired_daggerboard_angle = 0;
+template <class T>
+Eigen::Vector3<T> sim_state<T>::velocity_through_water_craft(T time) const
+{
+	using v3 = Eigen::Vector3<T>;
+	const sim_state<T> &state = *this;
+	const craft_layout<T> &L = state.layout;
+	const v3 s_hull_cof_craft = v3{ 0, L.length_hull / 2, 0 } - s_COM_R_C();
+	const v3 hull_cof_position_inertial =
+		state.position + state.attitude * s_hull_cof_craft;
+	const water_state<T> hull_water_state = compute_water_state(time,
+		hull_cof_position_inertial, state.water_current_direction,
+		state.water_current_speed, state.wave_direction,
+		state.wave_height, state.wavelength, state.wave_period,
+		state.g);
+	const v3 relative_velocity_hull_inertial =
+		hull_water_state.velocity - state.velocity;
+	const v3 relative_velocity_hull_craft =
+		state.attitude.inverse() * relative_velocity_hull_inertial;
+	return -relative_velocity_hull_craft;
+}
 
-template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
+template <class T> Eigen::Vector3<T> sim_state<T>::pyr() const
+{
+	using v3 = Eigen::Vector3<T>;
+	const sim_state<T> &state = *this;
+	const v3 forward = (state.attitude * v3::UnitY()).normalized();
+	const T pitch = M_PI_2 - std::acos(forward.z());
+	const v3 world_up_in_craft =
+		(state.attitude.inverse() * v3::UnitZ()).normalized();
+	const T roll =
+		std::atan2(-world_up_in_craft.x(), world_up_in_craft.z());
+	const T yaw = std::atan2(forward.x(), forward.y());
+	return { pitch, yaw, roll };
+}
+
+template <class T> Eigen::Vector3<T> sim_state<T>::s_COM_R_C() const
+{
+	using v3 = Eigen::Vector3<T>;
+	using m3 = Eigen::Matrix3<T>;
+	const T pi = M_PI;
+
+	sim_state<T> const &state = *this;
+
+	const craft_layout<T> &L = state.layout;
+
+	// Compute mass and com in body coordinates
+
+	const std::vector<Eigen::Vector2d> foil_profile = foil_section();
+
+	m3 foil_moi_frame_to_foil_frame;
+	foil_moi_frame_to_foil_frame << 0, 1, 0, -1, 0, 0, 0, 0, 1;
+
+	// Sub bodies:
+	// Sail
+	const symmetric_foil_mat_props<T> sail_props = compute_foil_mat_props(
+		foil_profile, L.chord_sail, L.span_sail, L.density_sail);
+	const m3 sail_frame_to_craft = rotz(state.sail_angle);
+	const v3 s_SaiCOM_R_C = v3::UnitY() * L.rear_hull_distance_root_sail +
+		v3::UnitZ() * (L.radial_distance_sail + L.span_sail / 2) +
+		sail_frame_to_craft * v3::UnitY() *
+			(L.chord_sail / 4 - sail_props.com);
+	// const m3 sail_moi_frame_to_craft =
+	// 	sail_frame_to_craft * foil_moi_frame_to_foil_frame; // T^{CS}
+	// const m3 sail_moi_in_craft = sail_moi_frame_to_craft * sail_props.Icom *
+	// 	sail_moi_frame_to_craft.transpose();
+
+	// Rudder
+	const symmetric_foil_mat_props<T> rudder_props = compute_foil_mat_props(
+		foil_profile, L.chord_rudder, L.span_rudder, L.density_rudder);
+	const m3 rudder_frame_to_craft = rotz(state.rudder_angle);
+	const v3 s_RudCOM_R_C = v3::UnitY() * L.rear_hull_distance_root_rudder +
+		v3::UnitZ() * -(L.radial_distance_rudder + L.span_rudder / 2) +
+		rudder_frame_to_craft * v3::UnitY() *
+			(L.chord_rudder / 4 - rudder_props.com);
+
+	// Daggerboard
+	const symmetric_foil_mat_props<T> daggerboard_props =
+		compute_foil_mat_props(foil_profile, L.chord_daggerboard,
+			L.span_daggerboard, L.density_daggerboard);
+	const m3 daggerboard_frame_to_craft = rotz(state.daggerboard_angle);
+	const v3 s_DagCOM_R_C =
+		v3::UnitY() * L.rear_hull_distance_root_daggerboard +
+		v3::UnitZ() *
+			(L.radial_distance_daggerboard +
+				L.span_daggerboard / 2) +
+		daggerboard_frame_to_craft * v3::UnitY() *
+			(L.chord_daggerboard / 4 - daggerboard_props.com);
+
+	// Ballast
+	const T br = L.diameter_ballast / 2.0;
+	const T ballast_volume = 4.0 / 3.0 * pi * br * br * br;
+	const T ballast_mass = L.density_ballast * ballast_volume;
+	const v3 s_B_R_C{ 0, L.rear_hull_distance_root_daggerboard,
+		-(L.radial_distance_daggerboard + L.span_daggerboard +
+			L.diameter_ballast / 2) };
+
+	// Hull wall
+	const T mass_hull_outer =
+		volume_hollow_cylinder(L.inner_diameter_hull / 2,
+			L.outer_diameter_hull / 2, L.length_hull) *
+		L.density_hull_wall;
+
+	// Hull Innards
+	const T mass_hull_inner = volume_hollow_cylinder(T(0),
+					  L.inner_diameter_hull / 2,
+					  L.length_hull) *
+		L.density_hull_innards;
+
+	const v3 s_HCOM_R_C{ T(0), L.length_hull / 2, T(0) };
+
+	// Compute COM
+	// Rear point of craft is R
+	// COM is C
+	// Vector naming convention is s_point_P_relative_to_R_in_frame_F
+	const T craft_mass = mass_hull_inner + mass_hull_outer +
+		rudder_props.mass + daggerboard_props.mass + sail_props.mass +
+		ballast_mass;
+	const v3 s_C_R_C = (s_HCOM_R_C * (mass_hull_inner + mass_hull_outer) +
+				   s_RudCOM_R_C * rudder_props.mass +
+				   s_DagCOM_R_C * daggerboard_props.mass +
+				   s_SaiCOM_R_C * sail_props.mass +
+				   s_B_R_C * ballast_mass) /
+		craft_mass;
+
+	return s_C_R_C;
+}
+
+template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 {
 	using v3 = Eigen::Vector3<T>;
 	using m3 = Eigen::Matrix3<T>;
@@ -1182,6 +1317,7 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// produce them, and command the daggerboard to that angle.
 	constexpr T deg = M_PI / 180;
 	const T maximum_daggerboard_angle = 10 * deg;
+	const T maximum_rudder_angle = 10 * deg;
 
 	const v3 moment_from_everything_minus_daggerboard =
 		sail_contribution.body_moment +
@@ -1193,20 +1329,16 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 	// Here's the computed moment from everything minus the daggerboard.
 	// We should counter this (the craft roll component anyway).
 
-	// const int integer_time = time;
-	// const T target_roll = (integer_time % 3 - 1) * deg;
+	// Daggerboard control
+	const T roll_error = state.command_roll - pyr.z();
+	const T roll_error_derivative = -state.angular_velocity.y();
 
-	const T target_roll = 0;
-	const T roll_p = 4;
-	const T roll_error = target_roll - pyr.z();
-	const T righting_torque = roll_error * roll_p;
+	const T righting_torque = state.roll_pid.p * roll_error +
+		state.roll_pid.i * state.roll_error_integrated +
+		state.roll_pid.d * roll_error_derivative;
 
-	const T damping_fraction_p = 4;
-	const T damping_constant = roll_p * damping_fraction_p;
-	const T damping_torque = -state.angular_velocity.y() * damping_constant;
-
-	const T desired_torque_from_daggerboard = righting_torque +
-		damping_torque - moment_from_everything_minus_daggerboard.y();
+	const T desired_torque_from_daggerboard =
+		righting_torque + -moment_from_everything_minus_daggerboard.y();
 
 	T low_command_angle = -maximum_daggerboard_angle;
 	T high_command_angle = maximum_daggerboard_angle;
@@ -1223,21 +1355,10 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 		return fc.body_moment.y() - desired_torque_from_daggerboard;
 	};
 
-	// for (auto i = 0; i < 10; i++) {
-	// 	const T ang = low_command_angle + (high_command_angle - low_command_angle) * ((float)i / 9);
-
-	// 	std::cout << ang << ", " << moment_func(ang) << "\n";
-	// }
-
 	const std::optional<T> daggerboard_desired_angle =
 		bisection(moment_func, low_command_angle, high_command_angle,
 			T(1e-2 * deg));
 
-	// rad deflection per rad roll?
-	// const T daggerboard_desired_angle = (target_roll - pyr.z()) * roll_p;
-	//6*2*np.pi/60 max motor speed from "game"
-	// What does this mean?
-	// 6 * rev / 60s = 6rpm
 	const T rpm = 2 * M_PI / 60;
 	const T max_motor_speed = 6 * rpm;
 	const T speed_scale = 10;
@@ -1246,20 +1367,53 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 		state.daggerboard_angle;
 	const T command_motor_speed = angle_error * speed_scale;
 
-	const T final_vel = std::clamp(
+	const T daggerboard_velocity = std::clamp(
 		command_motor_speed, -max_motor_speed, max_motor_speed);
-	assert(command_motor_speed * final_vel >= 0);
 
-	desired_daggerboard_angle = daggerboard_desired_angle;
+	// Rudder control
+	const v3 moment_from_everything_minus_rudder =
+		sail_contribution.body_moment +
+		// rudder_contribution.body_moment +
+		canard_contribution.body_moment +
+		daggerboard_contribution.body_moment + ballast_moment +
+		buoyancy_moment + buoyancy_moment_ballast +
+		buoyancy_moment_rudder + buoyancy_moment_daggerboard;
 
-	// if (daggerboard_desired_angle.has_value()) {
-	// 	std::cout << "Desired angle: " << daggerboard_desired_angle.value() << "\n";
-	// } else {
-	// std::cout << "No daggerboard angle will help! Need speed!\n";
-	// }
+	const T yaw_error = state.command_yaw - pyr.y();
+	const T yaw_error_derivative = state.angular_velocity.z();
 
-	step_minus_one<T> ret;
-	ret.inertial_forces = sail_contribution.inertial_force +
+	const T yawing_torque = state.yaw_pid.p * yaw_error +
+		state.yaw_pid.i * state.yaw_error_integrated +
+		state.yaw_pid.d * yaw_error_derivative;
+
+	const T desired_torque_from_rudder =
+		yawing_torque + -moment_from_everything_minus_rudder.z();
+
+	auto rudder_moment_func = [&](T angle) {
+		const m3 foil_frame_to_craft = rotz(angle);
+		const foil_contribution<T> fc = compute_foil_contribution(
+			rudder_water_state.velocity, foil_frame_to_craft,
+			state.attitude, state.velocity, state.angular_velocity,
+			s_rudder_cof_craft, state.density_seawater,
+			state.dynamic_viscosity_seawater, L.chord_rudder,
+			L.span_rudder, *state.foil);
+
+		return fc.body_moment.z() - desired_torque_from_rudder;
+	};
+
+	const std::optional<T> rudder_desired_angle =
+		bisection(rudder_moment_func, -maximum_rudder_angle,
+			maximum_rudder_angle, T(1e-2 * deg));
+
+	const T rudder_angle_error =
+		rudder_desired_angle.value_or(state.rudder_angle) -
+		state.rudder_angle;
+	const T command_rudder_motor_speed = rudder_angle_error * speed_scale;
+
+	const T rudder_velocity = std::clamp(
+		command_rudder_motor_speed, -max_motor_speed, max_motor_speed);
+
+	const v3 inertial_forces = sail_contribution.inertial_force +
 		rudder_contribution.inertial_force +
 		canard_contribution.inertial_force +
 		daggerboard_contribution.inertial_force + ballast_drag +
@@ -1267,181 +1421,38 @@ template <class T> step_minus_one<T> compute_rhs(T time, sim_state<T> state)
 		buoyancy_force_hull + buoyancy_force_ballast +
 		buoyancy_force_rudder + buoyancy_force_canard +
 		buoyancy_force_daggerboard + motor_force;
-	ret.craft_moments = sail_contribution.body_moment +
+	const v3 craft_moments = sail_contribution.body_moment +
 		rudder_contribution.body_moment +
 		canard_contribution.body_moment +
 		daggerboard_contribution.body_moment + ballast_moment +
 		buoyancy_moment + buoyancy_moment_ballast +
 		buoyancy_moment_rudder + buoyancy_moment_canard +
 		buoyancy_moment_daggerboard;
-	ret.rudder_angular_velocity = 0;
+
+	aan(inertial_forces);
+	aan(craft_moments);
+
+	(void)rudder_velocity;
+
+	const Eigen::Vector3<T> accel = inertial_forces / craft_mass;
+
+	const Eigen::Vector3<T> ang_accel = moi.inverse() *
+		(-(state.angular_velocity.cross(moi * state.angular_velocity)) +
+			craft_moments); // (10.10)
+
+	sim_deriv<T> ret;
+	ret.velocity = state.velocity;
+	ret.acceleration = accel;
+	ret.angular_velocity = state.angular_velocity;
+	ret.angular_acceleration = ang_accel,
+	// ret.rudder_angular_velocity = rudder_velocity;
+		ret.rudder_angular_velocity = 0;
+	ret.daggerboard_angular_velocity = daggerboard_velocity;
 	ret.sail_angular_velocity = 0;
-	ret.daggerboard_angular_velocity = final_vel;
+	ret.roll_error = roll_error;
+	ret.yaw_error = yaw_error;
 
-	const v3 drag_only = sail_contribution.inertial_force +
-		rudder_contribution.inertial_force +
-		canard_contribution.inertial_force +
-		daggerboard_contribution.inertial_force + ballast_drag +
-		drag_along_axis + drag_off_axis;
-
-	aan(ret.inertial_forces);
-	aan(ret.craft_moments);
-
-	if (drag_only.dot(state.velocity) > 0) {
-		// std::cerr << "hmmm??\n";
-	}
-
-	if (std::abs(state.velocity.x()) > 1e-3 ||
-		std::abs(state.velocity.y()) > 1e-3) {
-		// PROGRAMMER_ERROR;
-	}
-
-	ret.mass = craft_mass;
-	ret.inertia = moi;
 	return ret;
-}
-
-template <class T>
-Eigen::Vector3<T> sim_state<T>::velocity_through_water_craft(T time) const
-{
-	using v3 = Eigen::Vector3<T>;
-	const sim_state<T> &state = *this;
-	const craft_layout<T> &L = state.layout;
-	const v3 s_hull_cof_craft = v3{ 0, L.length_hull / 2, 0 } - s_COM_R_C();
-	const v3 hull_cof_position_inertial =
-		state.position + state.attitude * s_hull_cof_craft;
-	const water_state<T> hull_water_state = compute_water_state(time,
-		hull_cof_position_inertial, state.water_current_direction,
-		state.water_current_speed, state.wave_direction,
-		state.wave_height, state.wavelength, state.wave_period,
-		state.g);
-	const v3 relative_velocity_hull_inertial =
-		hull_water_state.velocity - state.velocity;
-	const v3 relative_velocity_hull_craft =
-		state.attitude.inverse() * relative_velocity_hull_inertial;
-	return -relative_velocity_hull_craft;
-}
-
-template <class T> Eigen::Vector3<T> sim_state<T>::pyr() const
-{
-	using v3 = Eigen::Vector3<T>;
-	const sim_state<T> &state = *this;
-	const v3 forward = (state.attitude * v3::UnitY()).normalized();
-	const T pitch = M_PI_2 - std::acos(forward.z());
-	const v3 world_up_in_craft =
-		(state.attitude.inverse() * v3::UnitZ()).normalized();
-	const T roll =
-		std::atan2(-world_up_in_craft.x(), world_up_in_craft.z());
-	const T yaw = std::atan2(forward.x(), forward.y());
-	return { pitch, yaw, roll };
-}
-
-template <class T> Eigen::Vector3<T> sim_state<T>::s_COM_R_C() const
-{
-	using v3 = Eigen::Vector3<T>;
-	using m3 = Eigen::Matrix3<T>;
-	const T pi = M_PI;
-
-	sim_state<T> const &state = *this;
-
-	const craft_layout<T> &L = state.layout;
-
-	// Compute mass and com in body coordinates
-
-	const std::vector<Eigen::Vector2d> foil_profile = foil_section();
-
-	m3 foil_moi_frame_to_foil_frame;
-	foil_moi_frame_to_foil_frame << 0, 1, 0, -1, 0, 0, 0, 0, 1;
-
-	// Sub bodies:
-	// Sail
-	const symmetric_foil_mat_props<T> sail_props = compute_foil_mat_props(
-		foil_profile, L.chord_sail, L.span_sail, L.density_sail);
-	const m3 sail_frame_to_craft = rotz(state.sail_angle);
-	const v3 s_SaiCOM_R_C = v3::UnitY() * L.rear_hull_distance_root_sail +
-		v3::UnitZ() * (L.radial_distance_sail + L.span_sail / 2) +
-		sail_frame_to_craft * v3::UnitY() *
-			(L.chord_sail / 4 - sail_props.com);
-	// const m3 sail_moi_frame_to_craft =
-	// 	sail_frame_to_craft * foil_moi_frame_to_foil_frame; // T^{CS}
-	// const m3 sail_moi_in_craft = sail_moi_frame_to_craft * sail_props.Icom *
-	// 	sail_moi_frame_to_craft.transpose();
-
-	// Rudder
-	const symmetric_foil_mat_props<T> rudder_props = compute_foil_mat_props(
-		foil_profile, L.chord_rudder, L.span_rudder, L.density_rudder);
-	const m3 rudder_frame_to_craft = rotz(state.rudder_angle);
-	const v3 s_RudCOM_R_C = v3::UnitY() * L.rear_hull_distance_root_rudder +
-		v3::UnitZ() * -(L.radial_distance_rudder + L.span_rudder / 2) +
-		rudder_frame_to_craft * v3::UnitY() *
-			(L.chord_rudder / 4 - rudder_props.com);
-
-	// Daggerboard
-	const symmetric_foil_mat_props<T> daggerboard_props =
-		compute_foil_mat_props(foil_profile, L.chord_daggerboard,
-			L.span_daggerboard, L.density_daggerboard);
-	const m3 daggerboard_frame_to_craft = rotz(state.daggerboard_angle);
-	const v3 s_DagCOM_R_C =
-		v3::UnitY() * L.rear_hull_distance_root_daggerboard +
-		v3::UnitZ() *
-			(L.radial_distance_daggerboard +
-				L.span_daggerboard / 2) +
-		daggerboard_frame_to_craft * v3::UnitY() *
-			(L.chord_daggerboard / 4 - daggerboard_props.com);
-
-	// Ballast
-	const T br = L.diameter_ballast / 2.0;
-	const T ballast_volume = 4.0 / 3.0 * pi * br * br * br;
-	const T ballast_mass = L.density_ballast * ballast_volume;
-	const v3 s_B_R_C{ 0, L.rear_hull_distance_root_daggerboard,
-		-(L.radial_distance_daggerboard + L.span_daggerboard +
-			L.diameter_ballast / 2) };
-
-	// Hull wall
-	const T mass_hull_outer =
-		volume_hollow_cylinder(L.inner_diameter_hull / 2,
-			L.outer_diameter_hull / 2, L.length_hull) *
-		L.density_hull_wall;
-
-	// Hull Innards
-	const T mass_hull_inner = volume_hollow_cylinder(T(0),
-					  L.inner_diameter_hull / 2,
-					  L.length_hull) *
-		L.density_hull_innards;
-
-	const v3 s_HCOM_R_C{ T(0), L.length_hull / 2, T(0) };
-
-	// Compute COM
-	// Rear point of craft is R
-	// COM is C
-	// Vector naming convention is s_point_P_relative_to_R_in_frame_F
-	const T craft_mass = mass_hull_inner + mass_hull_outer +
-		rudder_props.mass + daggerboard_props.mass + sail_props.mass +
-		ballast_mass;
-	const v3 s_C_R_C = (s_HCOM_R_C * (mass_hull_inner + mass_hull_outer) +
-				   s_RudCOM_R_C * rudder_props.mass +
-				   s_DagCOM_R_C * daggerboard_props.mass +
-				   s_SaiCOM_R_C * sail_props.mass +
-				   s_B_R_C * ballast_mass) /
-		craft_mass;
-
-	return s_C_R_C;
-}
-
-template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
-{
-	const step_minus_one<T> rhs = compute_rhs(time, state);
-
-	const Eigen::Vector3<T> accel = rhs.inertial_forces / rhs.mass;
-
-	const Eigen::Vector3<T> ang_accel = rhs.inertia.inverse() *
-		(-(state.angular_velocity.cross(
-			 rhs.inertia * state.angular_velocity)) +
-			rhs.craft_moments); // (10.10)
-
-	return { state.velocity, accel, state.angular_velocity, ang_accel,
-		rhs.rudder_angular_velocity, rhs.daggerboard_angular_velocity,
-		rhs.sail_angular_velocity };
 }
 
 template <class T>
