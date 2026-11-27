@@ -28,4 +28,9 @@ constexpr double high_sea_period = 9;
 constexpr double average_sea_period = (low_sea_period + high_sea_period) / 2;
 constexpr double lb = 0.4535924;
 
+constexpr double deg = M_PI / 180;
+
+constexpr double knot = 0.5144444;
+constexpr double rpm = 2 * M_PI / 60;
+
 #endif

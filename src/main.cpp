@@ -69,8 +69,10 @@ std::optional<craft_layout<T> > standard_layout(T sail_infill_fraction,
 	T rudder_daggerboard_infill_fraction,
 	T approximate_draft_to_diameter_ratio)
 {
+	const T pi = M_PI;
+
 	craft_layout<T> layout;
-	layout.length_hull = 4 * foot;
+	layout.length_hull = 3 * foot;
 	layout.inner_diameter_hull = pvc_4in_schedule_40_inner_diameter;
 	layout.outer_diameter_hull = pvc_4in_schedule_40_outer_diameter;
 	layout.density_hull_wall = pvc_density;
@@ -167,7 +169,7 @@ template <class T>
 sim_state<T> default_sim_state(T start_time, naca0012<T> &foil)
 {
 	using v3 = Eigen::Vector3<T>;
-
+	const T pi = M_PI;
 	sim_state<T> state;
 
 	const auto prospective_layout = standard_layout<T>(0.25f, 0.55f, 0.5f);
@@ -184,7 +186,7 @@ sim_state<T> default_sim_state(T start_time, naca0012<T> &foil)
 	state.wavelength = average_sea_wavelength;
 	// TODO: At 18m this thing catches about three seconds of air!
 	// The pitch bobbing is far too bouncy. It needs dampening!
-	state.wave_height = 5; // Max 18m
+	state.wave_height = 0; // Max 18m
 	state.wave_direction = 0;
 
 	state.g = gravitational_acceleration;
@@ -204,7 +206,8 @@ sim_state<T> default_sim_state(T start_time, naca0012<T> &foil)
 	state.attitude = Eigen::Quaternion<T>::Identity();
 	state.angular_velocity = v3::Zero();
 
-	state.rudder_angle = 0;
+	// Positive rudder deflection should turn the craft right
+	state.rudder_angle = 1 * deg;
 	state.daggerboard_angle = 0;
 	state.sail_angle = 0;
 
@@ -646,6 +649,7 @@ bool glRender(app_state *as)
 {
 	using v3 = Eigen::Vector3f;
 	using m4 = Eigen::Matrix4f;
+	const float pi = M_PI;
 
 	sim_state<SNT> &state = as->state;
 
@@ -668,6 +672,19 @@ bool glRender(app_state *as)
 		as->sim_time = res.t;
 		as->state = res.y;
 	}
+
+	// const auto vtw = as->state.velocity_through_water_craft(as->sim_time);
+	// std::cout << vtw << "\n";
+	// std::cout << vtw.norm() << "\n";
+	// std::cout << as->state.velocity << "\n";
+	const v3 pyr = as->state.pyr() / deg;
+	std::cout << "Yaw: " << pyr.y() << "\n";
+	std::cout << "Roll: " << pyr.z() << "\n";
+	std::cout << "Daggerboard angle: " << as->state.daggerboard_angle / deg
+		  << "\n";
+	std::cout << "Desired daggerboard angle: "
+		  << desired_daggerboard_angle.value_or(404) / deg << "\n";
+	// Approx: -2.165 degree roll (left) when yawing with 1deg rudder deflection
 
 	// const float dist = 2;
 	const v3 camera_position =
