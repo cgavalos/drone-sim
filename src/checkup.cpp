@@ -74,7 +74,7 @@ int main(int argc, char *argv[])
 	const float sail_span = 2.5 * foot;
 	const float daggerboard_radial = 3 * foot;
 	const float daggerboard_span = sail_span * daggerboard_to_sail_ratio;
-	const float rudder_span = 2 * foot;
+	const float rudder_span = 3 * foot;
 	const float canard_span = 1.5 * foot;
 	const float hull_length = 5 * foot;
 	const std::optional<craft_layout<float> > other_layout =

@@ -565,9 +565,9 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 
 	if (stw < 0) {
 		regime = STW_REGIME_REVERSE;
-	} else if (stw < T(0.2)) {
+	} else if (stw < T(0.25)) {
 		regime = STW_REGIME_VERY_SLOW;
-	} else if (stw < T(0.7)) {
+	} else if (stw < T(0.5)) {
 		regime = STW_REGIME_SLOW;
 	} else {
 		regime = STW_REGIME_NORMAL;
