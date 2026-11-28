@@ -99,7 +99,9 @@ int main(int argc, char *argv[])
 	state.sail_angle = -state.wind_direction;
 	state.command_yaw = 20 * deg;
 
-	// Rudder 1 0 10 Daggerboard 8 0.01 8 work
+	// Rudder 1 0 10 Daggerboard 8 0.01 8 work for 5 m/s wind.
+	// Rudder 2 0 20 Daggerboard 16 0.01 16 work for 7.5 m/s wind.
+	// Is is any coincidence that 1.5^2 == 2.25? Roughly 2?
 	state.yaw_pid = PID<float>{ std::stof(argv[2]), std::stof(argv[3]),
 		std::stof(argv[4]) };
 	state.roll_pid = PID<float>{ std::stof(argv[5]), std::stof(argv[6]),
