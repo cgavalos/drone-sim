@@ -17,6 +17,7 @@
 #include "interpolation.hpp"
 #include "cylinder_plane.hpp"
 #include "error.hpp"
+#include "craft_layout.hpp"
 
 template <class T>
 Eigen::Quaternion<T> quat_add(Eigen::Quaternion<T> a, Eigen::Quaternion<T> b)
@@ -61,47 +62,6 @@ template <class T> struct sim_deriv {
 
 	sim_deriv<T> operator+(sim_deriv<T> o);
 	sim_deriv<T> operator*(T f);
-};
-
-template <class T> struct craft_layout {
-	T length_hull;
-	T inner_diameter_hull;
-	T outer_diameter_hull;
-	T density_hull_wall;
-
-	T density_hull_innards;
-
-	T chord_rudder;
-	T chord_daggerboard;
-	T chord_sail;
-	T chord_canard;
-
-	T span_rudder;
-	T span_daggerboard;
-	T span_sail;
-	T span_canard;
-
-	T rear_hull_distance_root_rudder;
-	T rear_hull_distance_root_daggerboard;
-	T rear_hull_distance_root_sail;
-	T rear_hull_distance_root_canard;
-
-	// Positive
-	T radial_distance_rudder;
-	// Positive
-	T radial_distance_daggerboard;
-	// Positive
-	T radial_distance_sail;
-	// Positive
-	T radial_distance_canard;
-
-	T diameter_ballast;
-	T density_ballast;
-
-	T density_sail;
-	T density_daggerboard;
-	T density_rudder;
-	T density_canard;
 };
 
 template <class T> struct diff_area {
@@ -172,8 +132,6 @@ template <class T> struct sim_state {
 	T water_current_speed;
 
 	naca0012<T> *foil;
-
-	Eigen::Vector3<T> s_COM_R_C() const;
 
 	sim_state<T> operator+(sim_deriv<T> deriv) const;
 
@@ -277,159 +235,6 @@ template <class T> void null_check(Eigen::Vector3<T> total_force)
 		std::isnan(total_force.z())) {
 		exit(EXIT_FAILURE);
 	}
-}
-
-// Given along axis of symmetry and off it.
-template <class T> struct hollow_cylinder_moi {
-	T along_axis;
-	T off_axis;
-};
-
-template <class T>
-T volume_hollow_cylinder(T inner_radius, T outer_radius, T length)
-{
-	const T pi = M_PI;
-	return pi *
-		(outer_radius * outer_radius - inner_radius * inner_radius) *
-		length;
-}
-
-template <class T>
-hollow_cylinder_moi<T> moi_hollow_cylinder(
-	T mass, T inner_radius, T outer_radius, T length)
-{
-	const T q2 = outer_radius * outer_radius + inner_radius * inner_radius;
-	return { mass * (q2) / 2, mass * (3 * q2 + length * length) / 12 };
-}
-
-template <class T> T moi_sphere(T mass, T radius)
-{
-	return 2 * mass * radius * radius / 5;
-}
-
-// Computes the volume of a symmetric trapezoid.
-// (x1, y1), (x2, y2) defines one side of the trapezoid.
-// (x1, -y1), (x2, -y2) defines the other.
-// It is symmetric along the xz and xy plane.
-// It has a span along the z axis of b.
-template <class T> T symmetric_trapezoid_volume(T b, T x1, T x2, T y1, T y2)
-{
-	return b * (-x1 * y1 - x1 * y2 + x2 * y1 + x2 * y2);
-}
-
-template <class T>
-T symmetric_trapezoid_center_of_volume_x(T x1, T x2, T y1, T y2)
-{
-	return (2 * x1 * y1 + x1 * y2 + x2 * y1 + 2 * x2 * y2) /
-		(3 * (y1 + y2));
-}
-
-template <class T> Eigen::Matrix3<T> diag(Eigen::Vector3<T> v)
-{
-	Eigen::Matrix3<T> ret;
-	ret << v.x(), 0, 0, 0, v.y(), 0, 0, 0, v.z();
-	return ret;
-}
-
-// Computes the AREA moment of inertia of a symmetric trapezoid.
-// MUST BE MULTIPLIED BY A DENSITY TO YIELD REAL MOI!!!!!!
-// (x1, y1), (x2, y2) defines one side of the trapezoid.
-// (x1, -y1), (x2, -y2) defines the other.
-// It is symmetric along the xz and xy plane.
-// It has a span along the z axis of b.
-template <class T>
-Eigen::Matrix3<T> symmetric_trapezoid_area_moi(T b, T x1, T x2, T y1, T y2)
-{
-	T Ixx = b *
-		(b * b * (-x1 * y1 - x1 * y2 + x2 * y1 + x2 * y2) -
-			2 * x1 * y1 * y1 * y1 - 2 * x1 * y1 * y1 * y2 -
-			2 * x1 * y1 * y2 * y2 - 2 * x1 * y2 * y2 * y2 +
-			2 * x2 * y1 * y1 * y1 + 2 * x2 * y1 * y1 * y2 +
-			2 * x2 * y1 * y2 * y2 + 2 * x2 * y2 * y2 * y2) /
-		12;
-	T Iyy = b *
-		(b * b * (-x1 * y1 - x1 * y2 + x2 * y1 + x2 * y2) -
-			6 * x1 * x1 * x1 * y1 - 2 * x1 * x1 * x1 * y2 +
-			2 * x1 * x1 * x2 * y1 - 2 * x1 * x1 * x2 * y2 +
-			2 * x1 * x2 * x2 * y1 - 2 * x1 * x2 * x2 * y2 +
-			2 * x2 * x2 * x2 * y1 + 6 * x2 * x2 * x2 * y2) /
-		12;
-	T Izz = b *
-		(-3 * x1 * x1 * x1 * y1 - x1 * x1 * x1 * y2 +
-			x1 * x1 * x2 * y1 - x1 * x1 * x2 * y2 +
-			x1 * x2 * x2 * y1 - x1 * x2 * x2 * y2 -
-			x1 * y1 * y1 * y1 - x1 * y1 * y1 * y2 -
-			x1 * y1 * y2 * y2 - x1 * y2 * y2 * y2 +
-			x2 * x2 * x2 * y1 + 3 * x2 * x2 * x2 * y2 +
-			x2 * y1 * y1 * y1 + x2 * y1 * y1 * y2 +
-			x2 * y1 * y2 * y2 + x2 * y2 * y2 * y2) /
-		6;
-
-	return diag(Eigen::Vector3<T>{ Ixx, Iyy, Izz });
-}
-
-template <class T> struct symmetric_foil_mat_props {
-	Eigen::Matrix3<T> Icom;
-	// Distance from leading edge to com.
-	// As foil is symmetric about two other planes, com is on chord at half
-	// span.
-	T com;
-	T mass;
-};
-
-template <class T> Eigen::Matrix3<T> cross(Eigen::Vector3<T> v)
-{
-	Eigen::Matrix3<T> ret;
-	const T x = v.x();
-	const T y = v.y();
-	const T z = v.z();
-	ret << 0, -z, y, z, 0, -x, -y, x, 0;
-	return ret;
-}
-
-// Returns material properties in FOIL FRAME.
-template <class T, class U>
-symmetric_foil_mat_props<T> compute_foil_mat_props(
-	std::vector<Eigen::Vector2<U> > const &profile, T chord, T span,
-	T density)
-{
-	Eigen::Matrix3<T> I_L = Eigen::Matrix3<T>::Zero();
-	T total_volume = 0;
-	T com = 0;
-
-	for (size_t i = 0; i < profile.size() - 1; i++) {
-		const T x1 = profile[i].x() * chord;
-		const T x2 = profile[i + 1].x() * chord;
-		const T y1 = profile[i].y() * chord;
-		const T y2 = profile[i + 1].y() * chord;
-		I_L += symmetric_trapezoid_area_moi(span, x1, x2, y1, y2);
-		const T V = symmetric_trapezoid_volume(span, x1, x2, y1, y2);
-		total_volume += V;
-		com += symmetric_trapezoid_center_of_volume_x(x2, x2, y1, y2) *
-			V;
-	}
-
-	I_L *= density;
-	com /= total_volume;
-	const T m = total_volume * density;
-	const Eigen::Vector3<T> s_com_L{ com, 0, 0 };
-
-	symmetric_foil_mat_props<T> ret;
-	ret.Icom = I_L - m * cross(s_com_L).transpose() * cross(s_com_L);
-	ret.com = com;
-	ret.mass = m;
-	return ret;
-}
-
-template <class T> Eigen::Matrix3<T> rotz(T angle)
-{
-	return Eigen::AngleAxis<T>(angle, Eigen::Vector3<T>::UnitZ()).matrix();
-}
-
-template <class T>
-Eigen::Matrix3<T> huygens(Eigen::Matrix3<T> I_Bk, T m, Eigen::Vector3<T> s_Bk_R)
-{
-	return I_Bk + m * cross(s_Bk_R).transpose() * cross(s_Bk_R);
 }
 
 template <class T> struct foil_contribution {
@@ -687,8 +492,6 @@ water_state<T> compute_water_state(T time, Eigen::Vector3<T> position,
 	return ret;
 }
 
-#include <iostream>
-
 template <class T, class F>
 std::optional<T> bisection(F zero_func, T low, T high, T eps)
 {
@@ -735,7 +538,8 @@ Eigen::Vector3<T> sim_state<T>::velocity_through_water_craft(T time) const
 	using v3 = Eigen::Vector3<T>;
 	const sim_state<T> &state = *this;
 	const craft_layout<T> &L = state.layout;
-	const v3 s_hull_cof_craft = v3{ 0, L.length_hull / 2, 0 } - s_COM_R_C();
+	const v3 s_hull_cof_craft =
+		v3{ 0, L.length_hull / 2, 0 } - layout.s_COM_R_C();
 	const v3 hull_cof_position_inertial =
 		state.position + state.attitude * s_hull_cof_craft;
 	const water_state<T> hull_water_state = compute_water_state(time,
@@ -762,98 +566,6 @@ template <class T> Eigen::Vector3<T> sim_state<T>::pyr() const
 		std::atan2(-world_up_in_craft.x(), world_up_in_craft.z());
 	const T yaw = std::atan2(forward.x(), forward.y());
 	return { pitch, yaw, roll };
-}
-
-template <class T> Eigen::Vector3<T> sim_state<T>::s_COM_R_C() const
-{
-	using v3 = Eigen::Vector3<T>;
-	using m3 = Eigen::Matrix3<T>;
-	const T pi = M_PI;
-
-	sim_state<T> const &state = *this;
-
-	const craft_layout<T> &L = state.layout;
-
-	// Compute mass and com in body coordinates
-
-	const std::vector<Eigen::Vector2d> foil_profile = foil_section();
-
-	m3 foil_moi_frame_to_foil_frame;
-	foil_moi_frame_to_foil_frame << 0, 1, 0, -1, 0, 0, 0, 0, 1;
-
-	// Sub bodies:
-	// Sail
-	const symmetric_foil_mat_props<T> sail_props = compute_foil_mat_props(
-		foil_profile, L.chord_sail, L.span_sail, L.density_sail);
-	const m3 sail_frame_to_craft = rotz(state.sail_angle);
-	const v3 s_SaiCOM_R_C = v3::UnitY() * L.rear_hull_distance_root_sail +
-		v3::UnitZ() * (L.radial_distance_sail + L.span_sail / 2) +
-		sail_frame_to_craft * v3::UnitY() *
-			(L.chord_sail / 4 - sail_props.com);
-	// const m3 sail_moi_frame_to_craft =
-	// 	sail_frame_to_craft * foil_moi_frame_to_foil_frame; // T^{CS}
-	// const m3 sail_moi_in_craft = sail_moi_frame_to_craft * sail_props.Icom *
-	// 	sail_moi_frame_to_craft.transpose();
-
-	// Rudder
-	const symmetric_foil_mat_props<T> rudder_props = compute_foil_mat_props(
-		foil_profile, L.chord_rudder, L.span_rudder, L.density_rudder);
-	const m3 rudder_frame_to_craft = rotz(state.rudder_angle);
-	const v3 s_RudCOM_R_C = v3::UnitY() * L.rear_hull_distance_root_rudder +
-		v3::UnitZ() * -(L.radial_distance_rudder + L.span_rudder / 2) +
-		rudder_frame_to_craft * v3::UnitY() *
-			(L.chord_rudder / 4 - rudder_props.com);
-
-	// Daggerboard
-	const symmetric_foil_mat_props<T> daggerboard_props =
-		compute_foil_mat_props(foil_profile, L.chord_daggerboard,
-			L.span_daggerboard, L.density_daggerboard);
-	const m3 daggerboard_frame_to_craft = rotz(state.daggerboard_angle);
-	const v3 s_DagCOM_R_C =
-		v3::UnitY() * L.rear_hull_distance_root_daggerboard +
-		v3::UnitZ() *
-			(L.radial_distance_daggerboard +
-				L.span_daggerboard / 2) +
-		daggerboard_frame_to_craft * v3::UnitY() *
-			(L.chord_daggerboard / 4 - daggerboard_props.com);
-
-	// Ballast
-	const T br = L.diameter_ballast / 2.0;
-	const T ballast_volume = 4.0 / 3.0 * pi * br * br * br;
-	const T ballast_mass = L.density_ballast * ballast_volume;
-	const v3 s_B_R_C{ 0, L.rear_hull_distance_root_daggerboard,
-		-(L.radial_distance_daggerboard + L.span_daggerboard +
-			L.diameter_ballast / 2) };
-
-	// Hull wall
-	const T mass_hull_outer =
-		volume_hollow_cylinder(L.inner_diameter_hull / 2,
-			L.outer_diameter_hull / 2, L.length_hull) *
-		L.density_hull_wall;
-
-	// Hull Innards
-	const T mass_hull_inner = volume_hollow_cylinder(T(0),
-					  L.inner_diameter_hull / 2,
-					  L.length_hull) *
-		L.density_hull_innards;
-
-	const v3 s_HCOM_R_C{ T(0), L.length_hull / 2, T(0) };
-
-	// Compute COM
-	// Rear point of craft is R
-	// COM is C
-	// Vector naming convention is s_point_P_relative_to_R_in_frame_F
-	const T craft_mass = mass_hull_inner + mass_hull_outer +
-		rudder_props.mass + daggerboard_props.mass + sail_props.mass +
-		ballast_mass;
-	const v3 s_C_R_C = (s_HCOM_R_C * (mass_hull_inner + mass_hull_outer) +
-				   s_RudCOM_R_C * rudder_props.mass +
-				   s_DagCOM_R_C * daggerboard_props.mass +
-				   s_SaiCOM_R_C * sail_props.mass +
-				   s_B_R_C * ballast_mass) /
-		craft_mass;
-
-	return s_C_R_C;
 }
 
 float best_sail_angle = 0;
@@ -919,147 +631,18 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 
 	// Compute mass and com in body coordinates
 
-	const std::vector<Eigen::Vector2d> foil_profile = foil_section();
-
-	m3 foil_moi_frame_to_foil_frame;
-	foil_moi_frame_to_foil_frame << 0, 1, 0, -1, 0, 0, 0, 0, 1;
-
-	// Sub bodies:
-	// Sail
-	const symmetric_foil_mat_props<T> sail_props = compute_foil_mat_props(
-		foil_profile, L.chord_sail, L.span_sail, L.density_sail);
-	const m3 sail_frame_to_craft = rotz(state.sail_angle);
-	const v3 s_SaiCOM_R_C = v3::UnitY() * L.rear_hull_distance_root_sail +
-		v3::UnitZ() * (L.radial_distance_sail + L.span_sail / 2) +
-		sail_frame_to_craft * v3::UnitY() *
-			(L.chord_sail / 4 - sail_props.com);
-	const m3 sail_moi_frame_to_craft =
-		sail_frame_to_craft * foil_moi_frame_to_foil_frame; // T^{CS}
-	const m3 sail_moi_in_craft = sail_moi_frame_to_craft * sail_props.Icom *
-		sail_moi_frame_to_craft.transpose();
-
-	// Rudder
-	const symmetric_foil_mat_props<T> rudder_props = compute_foil_mat_props(
-		foil_profile, L.chord_rudder, L.span_rudder, L.density_rudder);
-	const m3 rudder_frame_to_craft = rotz(state.rudder_angle);
-	const v3 s_RudCOM_R_C = v3::UnitY() * L.rear_hull_distance_root_rudder +
-		v3::UnitZ() * -(L.radial_distance_rudder + L.span_rudder / 2) +
-		rudder_frame_to_craft * v3::UnitY() *
-			(L.chord_rudder / 4 - rudder_props.com);
-	const m3 rudder_moi_frame_to_craft =
-		rudder_frame_to_craft * foil_moi_frame_to_foil_frame;
-	const m3 rudder_moi_in_craft = rudder_moi_frame_to_craft *
-		rudder_props.Icom * rudder_moi_frame_to_craft.transpose();
-
-	// Canard
-	const symmetric_foil_mat_props<T> canard_props = compute_foil_mat_props(
-		foil_profile, L.chord_canard, L.span_canard, L.density_canard);
-	const m3 canard_frame_to_craft = m3::Identity();
-	const v3 s_CanCOM_R_C = v3::UnitY() * L.rear_hull_distance_root_canard +
-		v3::UnitZ() * -(L.radial_distance_canard + L.span_canard / 2) +
-		canard_frame_to_craft * v3::UnitY() *
-			(L.chord_canard / 4 - canard_props.com);
-	const m3 canard_moi_frame_to_craft =
-		canard_frame_to_craft * foil_moi_frame_to_foil_frame;
-	const m3 canard_moi_in_craft = canard_moi_frame_to_craft *
-		canard_props.Icom * canard_moi_frame_to_craft.transpose();
-
-	// Daggerboard
-	const symmetric_foil_mat_props<T> daggerboard_props =
-		compute_foil_mat_props(foil_profile, L.chord_daggerboard,
-			L.span_daggerboard, L.density_daggerboard);
-	const m3 daggerboard_frame_to_craft = rotz(state.daggerboard_angle);
-	const v3 s_DagCOM_R_C =
-		v3::UnitY() * L.rear_hull_distance_root_daggerboard +
-		v3::UnitZ() *
-			(L.radial_distance_daggerboard +
-				L.span_daggerboard / 2) +
-		daggerboard_frame_to_craft * v3::UnitY() *
-			(L.chord_daggerboard / 4 - daggerboard_props.com);
-	const m3 daggerboard_moi_frame_to_craft =
-		daggerboard_frame_to_craft * foil_moi_frame_to_foil_frame;
-	const m3 daggerboard_moi_in_craft = daggerboard_moi_frame_to_craft *
-		daggerboard_props.Icom *
-		daggerboard_moi_frame_to_craft.transpose();
-
-	// Ballast
-	const T br = L.diameter_ballast / 2.0;
-	const T ballast_volume = 4.0 / 3.0 * pi * br * br * br;
-	const T ballast_mass = L.density_ballast * ballast_volume;
-	const T ballast_moi = moi_sphere(ballast_mass, br);
-	const m3 ballast_moi_craft =
-		diag(v3{ ballast_moi, ballast_moi, ballast_moi });
-	const v3 s_B_R_C{ 0, L.rear_hull_distance_root_daggerboard,
-		-(L.radial_distance_daggerboard + L.span_daggerboard +
-			L.diameter_ballast / 2) };
-
-	// Hull wall
-	const T mass_hull_outer =
-		volume_hollow_cylinder(L.inner_diameter_hull / 2,
-			L.outer_diameter_hull / 2, L.length_hull) *
-		L.density_hull_wall;
-	const hollow_cylinder_moi<T> moi_hull_outer =
-		moi_hollow_cylinder(mass_hull_outer, L.inner_diameter_hull / 2,
-			L.outer_diameter_hull / 2, L.length_hull);
-	const m3 moi_hull_outer_craft = diag(v3{ moi_hull_outer.off_axis,
-		moi_hull_outer.along_axis, moi_hull_outer.off_axis });
-
-	// Hull Innards
-	const T mass_hull_inner = volume_hollow_cylinder(T(0),
-					  L.inner_diameter_hull / 2,
-					  L.length_hull) *
-		L.density_hull_innards;
-	const hollow_cylinder_moi<T> moi_hull_inner =
-		moi_hollow_cylinder(mass_hull_outer, T(0),
-			L.inner_diameter_hull / 2, L.length_hull);
-	const m3 moi_hull_inner_craft = diag(v3{ moi_hull_inner.off_axis,
-		moi_hull_inner.along_axis, moi_hull_inner.off_axis });
-
-	const v3 s_Hull_R_C = v3::UnitY() * L.length_hull / 2;
-
-	const v3 s_HCOM_R_C{ T(0), L.length_hull / 2, T(0) };
-
-	// Compute COM
-	// Rear point of craft is R
-	// COM is C
-	// Vector naming convention is s_point_P_relative_to_R_in_frame_F
-	const T craft_mass = mass_hull_inner + mass_hull_outer +
-		rudder_props.mass + daggerboard_props.mass + sail_props.mass +
-		ballast_mass + canard_props.mass;
-	const v3 s_C_R_C = (s_HCOM_R_C * (mass_hull_inner + mass_hull_outer) +
-				   s_RudCOM_R_C * rudder_props.mass +
-				   s_DagCOM_R_C * daggerboard_props.mass +
-				   s_SaiCOM_R_C * sail_props.mass +
-				   s_CanCOM_R_C * canard_props.mass +
-				   s_B_R_C * ballast_mass) /
-		craft_mass;
-
-	// Compute MOI about craft COM
-	const v3 s_DagCOM_C_C = s_DagCOM_R_C - s_C_R_C;
-	const v3 s_RudCOM_C_C = s_RudCOM_R_C - s_C_R_C;
-	const v3 s_CanCOM_C_C = s_CanCOM_R_C - s_C_R_C;
-	const m3 moi = huygens(moi_hull_inner_craft, mass_hull_inner,
-			       v3{ s_Hull_R_C - s_C_R_C }) +
-		huygens(moi_hull_outer_craft, mass_hull_outer,
-			v3{ s_Hull_R_C - s_C_R_C }) +
-		huygens(rudder_moi_in_craft, rudder_props.mass, s_RudCOM_C_C) +
-		huygens(canard_moi_in_craft, canard_props.mass, s_CanCOM_C_C) +
-		huygens(daggerboard_moi_in_craft, daggerboard_props.mass,
-			s_DagCOM_C_C) +
-		huygens(sail_moi_in_craft, sail_props.mass,
-			v3{ s_SaiCOM_R_C - s_C_R_C }) +
-		huygens(ballast_moi_craft, ballast_mass,
-			v3{ s_B_R_C - s_C_R_C });
+	const craft_mass_properties<T> mp = mass_properties(L, state.sail_angle,
+		state.daggerboard_angle, state.rudder_angle);
 
 	// Compute lift, drag, and moment for each foil.
 	const v3 wind_velocity_inertial =
 		rotz(-state.wind_direction) * -v3::UnitY() * state.wind_speed;
 	const v3 s_sail_cof_craft = v3{ 0, L.rear_hull_distance_root_sail,
 		L.radial_distance_sail + L.span_sail / 2 } -
-		s_C_R_C;
+		mp.s_C_R_C;
 	const foil_contribution<T> sail_contribution =
 		compute_foil_contribution(wind_velocity_inertial,
-			sail_frame_to_craft, state.attitude, state.velocity,
+			mp.sail_frame_to_craft, state.attitude, state.velocity,
 			state.angular_velocity, s_sail_cof_craft,
 			state.density_air, state.dynamic_viscosity_air,
 			L.chord_sail, L.span_sail, *state.foil);
@@ -1068,7 +651,7 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 	// No single water velocity!
 	const v3 s_rudder_cof_craft = v3{ 0, L.rear_hull_distance_root_rudder,
 		-L.radial_distance_rudder - L.span_rudder / 2 } -
-		s_C_R_C;
+		mp.s_C_R_C;
 	const v3 rudder_cof_position_inertial =
 		state.position + state.attitude * s_rudder_cof_craft;
 	const water_state<T> rudder_water_state = compute_water_state(time,
@@ -1078,15 +661,15 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 		state.g);
 	const foil_contribution<T> rudder_contribution =
 		compute_foil_contribution(rudder_water_state.velocity,
-			rudder_frame_to_craft, state.attitude, state.velocity,
-			state.angular_velocity, s_rudder_cof_craft,
-			state.density_seawater,
+			mp.rudder_frame_to_craft, state.attitude,
+			state.velocity, state.angular_velocity,
+			s_rudder_cof_craft, state.density_seawater,
 			state.dynamic_viscosity_seawater, L.chord_rudder,
 			L.span_rudder, *state.foil);
 
 	const v3 s_canard_cof_craft = v3{ 0, L.rear_hull_distance_root_canard,
 		-L.radial_distance_canard - L.span_canard / 2 } -
-		s_C_R_C;
+		mp.s_C_R_C;
 	const v3 canard_cof_position_inertial =
 		state.position + state.attitude * s_canard_cof_craft;
 	const water_state<T> canard_water_state = compute_water_state(time,
@@ -1096,16 +679,16 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 		state.g);
 	const foil_contribution<T> canard_contribution =
 		compute_foil_contribution(canard_water_state.velocity,
-			canard_frame_to_craft, state.attitude, state.velocity,
-			state.angular_velocity, s_canard_cof_craft,
-			state.density_seawater,
+			mp.canard_frame_to_craft, state.attitude,
+			state.velocity, state.angular_velocity,
+			s_canard_cof_craft, state.density_seawater,
 			state.dynamic_viscosity_seawater, L.chord_canard,
 			L.span_canard, *state.foil);
 
 	const v3 s_daggerboard_cof_craft = v3{ 0,
 		L.rear_hull_distance_root_daggerboard,
 		-L.radial_distance_daggerboard - L.span_daggerboard / 2 } -
-		s_C_R_C;
+		mp.s_C_R_C;
 	const v3 daggerboard_cof_position_inertial =
 		state.position + state.attitude * s_daggerboard_cof_craft;
 	const water_state<T> daggerboard_water_state = compute_water_state(time,
@@ -1115,18 +698,17 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 		state.wave_period, state.g);
 	const foil_contribution<T> daggerboard_contribution =
 		compute_foil_contribution(daggerboard_water_state.velocity,
-			daggerboard_frame_to_craft, state.attitude,
+			mp.daggerboard_frame_to_craft, state.attitude,
 			state.velocity, state.angular_velocity,
 			s_daggerboard_cof_craft, state.density_seawater,
 			state.dynamic_viscosity_seawater, L.chord_daggerboard,
 			L.span_daggerboard, *state.foil);
 
 	// Ballast Drag
-	const v3 s_B_C_C = s_B_R_C - s_C_R_C;
 	const v3 ballast_velocity_inertial = state.velocity +
-		state.attitude * (state.angular_velocity.cross(s_B_C_C));
+		state.attitude * (state.angular_velocity.cross(mp.s_B_C_C));
 	const v3 ballast_cof_position_inertial =
-		state.position + state.attitude * s_B_C_C;
+		state.position + state.attitude * mp.s_B_C_C;
 	const water_state<T> ballast_water_state = compute_water_state(time,
 		ballast_cof_position_inertial, state.water_current_direction,
 		state.water_current_speed, state.wave_direction,
@@ -1150,18 +732,18 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 		ballast_drag_dir_inertial;
 
 	const v3 ballast_moment =
-		s_B_C_C.cross(state.attitude.inverse() * ballast_drag);
+		mp.s_B_C_C.cross(state.attitude.inverse() * ballast_drag);
 
 	// TODO: Look into reducing drag across the board!
 
 	// Gravity
-	const v3 weight = -craft_mass * state.g * v3::UnitZ();
+	const v3 weight = -mp.mass * state.g * v3::UnitZ();
 
 	// Hull drag:
 	// Two components:
 	// Along axis
 	// Off axis
-	const v3 s_hull_cof_craft = v3{ 0, L.length_hull / 2, 0 } - s_C_R_C;
+	const v3 s_hull_cof_craft = v3{ 0, L.length_hull / 2, 0 } - mp.s_C_R_C;
 	const v3 hull_cof_position_inertial =
 		state.position + state.attitude * s_hull_cof_craft;
 	const water_state<T> hull_water_state = compute_water_state(time,
@@ -1247,35 +829,31 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 			.cross(buoyancy_force_hull);
 
 	const v3 buoyancy_force_ballast = ballast_water_state.normal *
-		state.density_seawater * state.g * ballast_volume *
+		state.density_seawater * state.g * mp.ballast_volume *
 		ballast_water_state.density_factor;
 
-	const v3 buoyancy_moment_ballast = s_B_C_C.cross(
+	const v3 buoyancy_moment_ballast = mp.s_B_C_C.cross(
 		state.attitude.inverse() * buoyancy_force_ballast);
 
-	const T rudder_volume = rudder_props.mass / L.density_rudder;
 	const v3 buoyancy_force_rudder = rudder_water_state.normal *
-		state.density_seawater * state.g * rudder_volume *
+		state.density_seawater * state.g * mp.rudder_volume *
 		rudder_water_state.density_factor;
 
-	const v3 buoyancy_moment_rudder = s_RudCOM_C_C.cross(
+	const v3 buoyancy_moment_rudder = mp.s_RudCOM_C_C.cross(
 		state.attitude.inverse() * buoyancy_force_rudder);
 
-	const T canard_volume = canard_props.mass / L.density_canard;
 	const v3 buoyancy_force_canard = canard_water_state.normal *
-		state.density_seawater * state.g * canard_volume *
+		state.density_seawater * state.g * mp.canard_volume *
 		canard_water_state.density_factor;
 
-	const v3 buoyancy_moment_canard = s_CanCOM_C_C.cross(
+	const v3 buoyancy_moment_canard = mp.s_CanCOM_C_C.cross(
 		state.attitude.inverse() * buoyancy_force_canard);
 
-	const T daggerboard_volume =
-		daggerboard_props.mass / L.density_daggerboard;
 	const v3 buoyancy_force_daggerboard = daggerboard_water_state.normal *
-		state.density_seawater * state.g * daggerboard_volume *
+		state.density_seawater * state.g * mp.daggerboard_volume *
 		daggerboard_water_state.density_factor;
 
-	const v3 buoyancy_moment_daggerboard = s_DagCOM_C_C.cross(
+	const v3 buoyancy_moment_daggerboard = mp.s_DagCOM_C_C.cross(
 		state.attitude.inverse() * buoyancy_force_daggerboard);
 
 	// Compute command velocities:
@@ -1308,12 +886,12 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 	const T hull_fraction = clip_res.volume / total_hull_volume;
 
 	// Motor for testing
-	// const T speed = state.velocity.norm();
-	// const T target_speed = 2;
-	// const T motor_p = 100;
-	// const v3 motor_force = state.attitude *
-	// 	(v3::UnitY() *
-	// 		std::max(motor_p * (target_speed - speed), T(0)));
+	const T speed = state.velocity.norm();
+	const T target_speed = 2;
+	const T motor_p = 100;
+	const v3 motor_force = state.attitude *
+		(v3::UnitY() *
+			std::max(motor_p * (target_speed - speed), T(0)));
 
 	const v3 pyr = state.pyr();
 
@@ -1332,6 +910,8 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 	// Take these two output torques, compute the daggerboard angle necessary to
 	// produce them, and command the daggerboard to that angle.
 	constexpr T deg = M_PI / 180;
+	// Max L/D ratio for this foil occurs somewhere between 0 and 10deg.
+	// Perhaps not limit to that much but design to stay well within that range?
 	const T maximum_daggerboard_angle = 30 * deg;
 	const T maximum_rudder_angle = 30 * deg;
 
@@ -1555,7 +1135,7 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 		weight + (drag_along_axis + drag_off_axis) * hull_fraction +
 		buoyancy_force_hull + buoyancy_force_ballast +
 		buoyancy_force_rudder + buoyancy_force_canard +
-		buoyancy_force_daggerboard; // + motor_force;
+		buoyancy_force_daggerboard + motor_force;
 	const v3 craft_moments = sail_contribution.body_moment +
 		rudder_contribution.body_moment +
 		canard_contribution.body_moment +
@@ -1567,10 +1147,11 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 	aan(inertial_forces);
 	aan(craft_moments);
 
-	const Eigen::Vector3<T> accel = inertial_forces / craft_mass;
+	const Eigen::Vector3<T> accel = inertial_forces / mp.mass;
 
-	const Eigen::Vector3<T> ang_accel = moi.inverse() *
-		(-(state.angular_velocity.cross(moi * state.angular_velocity)) +
+	const Eigen::Vector3<T> ang_accel = mp.moi.inverse() *
+		(-(state.angular_velocity.cross(
+			 mp.moi * state.angular_velocity)) +
 			craft_moments); // (10.10)
 
 	sim_deriv<T> ret;

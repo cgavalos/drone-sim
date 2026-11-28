@@ -66,22 +66,48 @@ int main()
 
 	naca0012<T> foil;
 
-	T t = 0;
-	sim_state<T> state = default_sim_state(t, foil);
-	state.wind_direction = M_PI / 4;
-	state.wind_speed = 1.0f;
+	const auto prospective_layout = standard_layout<T>(0.25f, 0.55f, 0.5f);
 
-	state.sail_angle = 15 * deg - M_PI / 4;
-	state.rudder_angle = 0;
-	// state.velocity = v3::UnitY() * std::stof(argv[2]);
-	state.command_yaw = 0;
-	state.command_roll = 0;
+	if (!prospective_layout.has_value()) {
+		std::cerr
+			<< "Craft weighs too much! Adjust layout to allow for requested draft!\n";
+		exit(EXIT_FAILURE);
+	}
+
+	sim_state<T> state =
+		default_sim_state(0.0f, prospective_layout.value(), foil);
+	// state.wind_direction = M_PI / 2;
+	// state.wind_speed = 5.0f;
+
+	// state.sail_angle = -state.wind_direction;
+	// state.command_yaw = 0;
+
+	// auto &L = state.layout;
+	// const float aspect_ratio = 5;
+	// L.span_sail = 2.5 * foot;
+	// L.chord_sail = L.span_sail / aspect_ratio;
+
+	// L.length_hull = 4 * foot;
+	// L.rear_hull_distance_root_canard = 3.5 * foot;
+
+	// L.span_canard = 1.5 * foot;
+	// L.chord_canard = L.span_canard / aspect_ratio;
+
+	// L.span_rudder = 2 * foot;
+	// L.chord_rudder = L.span_rudder / aspect_ratio;
+
+	// L.radial_distance_daggerboard = 1 * foot;
+	// L.span_daggerboard = 3 * foot;
+	// L.chord_daggerboard = L.span_daggerboard / aspect_ratio;
+	// state.layout.span_sail / aspect_ratio;
+
 	// 8 0.5 4 ok I guess
 	// state.roll_pid = PID<float>{ std::stof(argv[3]), std::stof(argv[4]),
 	// 	std::stof(argv[5]) };
 	// state.yaw_pid = PID<float>{ std::stof(argv[6]), std::stof(argv[7]),
 	// 	std::stof(argv[8]) };
 
+	uint64_t step = 0;
 	const T h = 1e-3f;
 	const T t_end = 40.0f;
 
@@ -89,13 +115,14 @@ int main()
 	std::ostream &fo = std::cout;
 
 	output_header(fo);
-	output_state(fo, t, state);
+	output_state(fo, 0.0f, state);
 
 	// float omega = 0.5f;
 	// // float max_yaw = 10.0f * M_PI / 180;
 	// float max_rudder_angle = 4.0f * M_PI / 180;
 
-	while (t < t_end) {
+	while (step * h < t_end) {
+		const T t = step * h;
 		assert(std::abs(state.attitude.norm() - 1) < 1e-6f);
 
 		// float& quant = state.rudder_angle;
@@ -109,7 +136,7 @@ int main()
 
 		const rk4_result<T, sim_state<T> > res =
 			rk4_step(compute_sim_deriv<T>, t, state, h);
-		t = res.t;
+		step++;
 		state = res.y;
 		output_state(fo, t, state);
 	}
