@@ -730,6 +730,8 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 			// Go for max forward force.
 			return craft_force.y();
 		}
+
+		PROGRAMMER_ERROR;
 	};
 
 	std::vector<std::pair<T, T> > scores_by_angle;
