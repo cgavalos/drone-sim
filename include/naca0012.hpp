@@ -264,6 +264,11 @@ template <class T> struct naca0012 {
 		360000, 700000, 1000000, 2000000, 5000000, 10000000 };
 	std::array<T, 3> c_m_re_v = { 360000, 500000, 700000 };
 
+	std::array<T, 11> re_max_l_d_arr = { 10000, 20000, 40000, 80000, 160000,
+		360000, 700000, 1000000, 2000000, 5000000, 10000000 };
+	std::array<T, 11> aoa_max_l_d_arr = { 3, 5, 6, 7, 8, 7, 8, 8, 9, 10,
+		11 };
+
 	T cl(T alpha, T re) const
 	{
 		std::array<std::array<T, 59> const *, 11> c_l_arr = {
@@ -365,6 +370,21 @@ template <class T> struct naca0012 {
 		const auto d = (*high_arr)[alpha_i + 1];
 
 		return bilinear(a, b, c, d, xq, yq);
+	}
+
+	T aoa_max_l_d(T re) const
+	{
+		re = std::clamp(re, re_max_l_d_arr[0],
+			re_max_l_d_arr[arr_sizeof(re_max_l_d_arr) - 1]);
+		const auto re_i = find_low(
+			re, re_max_l_d_arr, arr_sizeof(re_max_l_d_arr));
+
+		const auto yq = quality(std::log(re),
+			std::log(re_max_l_d_arr[re_i]),
+			std::log(re_max_l_d_arr[re_i + 1]));
+
+		return linear(
+			aoa_max_l_d_arr[re_i], aoa_max_l_d_arr[re_i + 1], yq);
 	}
 };
 

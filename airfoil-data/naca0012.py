@@ -309,8 +309,25 @@ if __name__ == '__main__':
     plt.ylabel('Moment Coefficient, $c_m$ (c/4)')
     plt.legend(['Re = 360000', 'Re = 500000', 'Re = 700000', 'Interpolated 450000'])
 
-    plt.figure()
-    plt.plot(_alpha, _c_l_re_10000 / _c_d_re_10000)
-    plt.plot(_alpha, _c_l_re_10000000 / _c_d_re_10000000)
 
+    aoa_max_l = []
+    aoa_max_l_d = []
+
+    for l, d in zip(_c_ls[1:-1], _c_ds[1:-1]):
+        l_d = l / d
+        i = np.argmax(l_d)
+        li = np.argmax(l)
+        aoa_max_l.append(_alpha[li])
+        aoa_max_l_d.append(_alpha[i])
+
+    plt.figure()
+    plt.semilogx(_re_v[1:-1], aoa_max_l_d, _re_v[1:-1], aoa_max_l)
+    plt.xlabel('Re')
+    plt.legend(['AOA of max L/D'])
+    plt.grid()
     plt.show()
+
+    print(list(int(x) for x in _re_v[1:-1]))
+    print(list(int(x) for x in aoa_max_l_d))
+    print(len(aoa_max_l_d))
+    
