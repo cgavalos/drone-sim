@@ -9,11 +9,12 @@
 
 void output_header(std::ostream &o)
 {
-	o << "t,x,y,z,vx,vy,vz,p,y,r,ss,cy,yei,ra\n";
+	o << "t,x,y,z,vx,vy,vz,p,y,r,ss,cy,yei,ra,rei,da,ruddder_re,rudder_force_x,rudder_force_y,rudder_force_z\n";
 }
 
 template <class T>
-void output_state(std::ostream &o, T time, sim_state<T> const &state)
+void output_state(std::ostream &o, T time, sim_state<T> const &state,
+	debug_quantities<T> const &debug)
 {
 	using v3 = Eigen::Vector3<T>;
 	const v3 forward = (state.attitude * v3::UnitY()).normalized();
@@ -29,7 +30,10 @@ void output_state(std::ostream &o, T time, sim_state<T> const &state)
 		state.position.z(), state.velocity.x(), state.velocity.y(),
 		state.velocity.z(), pitch, yaw, roll, sideslip,
 		state.command_yaw, state.yaw_error_integrated,
-		state.rudder_angle };
+		state.rudder_angle, state.roll_error_integrated,
+		state.daggerboard_angle, debug.rudder_re,
+		debug.rudder_force.x(), debug.rudder_force.y(),
+		debug.rudder_force.z() };
 
 	o << output[0];
 
@@ -48,16 +52,17 @@ std::ostream &operator<<(std::ostream &o, Eigen::Vector3<T> v)
 	return o;
 }
 
-int main()
+int main(int argc, char *argv[])
 {
-	//int argc, char *argv[]
+	//
 	// using v3 = Eigen::Vector3f;
 
-	// if (argc != 9) {
-	// 	std::cerr << "Usage: " << argv[0]
-	// 		  << " rotating v p i d yp yi yd\n";
-	// 	exit(EXIT_FAILURE);
-	// }
+	if (argc != 8) {
+		std::cerr
+			<< "Usage: " << argv[0]
+			<< " WIND_SPEED P_RUDDER I_RUDDER D_RUDDER P_DAGGERBOARD I_DAGGERBOARD D_DAGGERBOARD\n";
+		exit(EXIT_FAILURE);
+	}
 
 	// std::string rotating = argv[1];
 
@@ -65,17 +70,17 @@ int main()
 
 	naca0012<float> foil;
 
-	const auto prospective_layout =
-		standard_layout<float>(0.25f, 0.55f, 0.5f);
-
-	const auto other_layout = smart_layout<float>(0.25f, 0.55f, 0.5f,
-		3 * foot, 2 * foot, 3 * inch, 1.5 * foot, 1 * foot,
-		0.75 * foot);
-
-	if (!prospective_layout.has_value()) {
-		std::cerr << "Failed to generate standard layout!\n";
-		exit(EXIT_FAILURE);
-	}
+	const float daggerboard_to_sail_ratio = 1.0f;
+	const float sail_span = 2.5 * foot;
+	const float daggerboard_radial = 3 * foot;
+	const float daggerboard_span = sail_span * daggerboard_to_sail_ratio;
+	const float rudder_span = 2 * foot;
+	const float canard_span = 1.5 * foot;
+	const float hull_length = 5 * foot;
+	const std::optional<craft_layout<float> > other_layout =
+		smart_layout<float>(0.25f, 0.55f, 0.5f, hull_length, sail_span,
+			daggerboard_radial, daggerboard_span, rudder_span,
+			canard_span);
 
 	if (!other_layout.has_value()) {
 		std::cerr << "Failed to generate \"smart\" layout!\n";
@@ -87,37 +92,18 @@ int main()
 	(void)cmp;
 
 	sim_state<float> state =
-		default_sim_state(0.0f, prospective_layout.value(), foil);
-	// state.wind_direction = M_PI / 2;
-	// state.wind_speed = 5.0f;
+		default_sim_state(0.0f, other_layout.value(), foil);
+	state.wind_direction = M_PI / 2;
+	state.wind_speed = std::stof(argv[1]);
 
-	// state.sail_angle = -state.wind_direction;
-	// state.command_yaw = 0;
-
-	// auto &L = state.layout;
-	// const float aspect_ratio = 5;
-	// L.span_sail = 2.5 * foot;
-	// L.chord_sail = L.span_sail / aspect_ratio;
-
-	// L.length_hull = 4 * foot;
-	// L.rear_hull_distance_root_canard = 3.5 * foot;
-
-	// L.span_canard = 1.5 * foot;
-	// L.chord_canard = L.span_canard / aspect_ratio;
-
-	// L.span_rudder = 2 * foot;
-	// L.chord_rudder = L.span_rudder / aspect_ratio;
-
-	// L.radial_distance_daggerboard = 1 * foot;
-	// L.span_daggerboard = 3 * foot;
-	// L.chord_daggerboard = L.span_daggerboard / aspect_ratio;
-	// state.layout.span_sail / aspect_ratio;
+	state.sail_angle = -state.wind_direction;
+	state.command_yaw = 20 * deg;
 
 	// 8 0.5 4 ok I guess
-	// state.roll_pid = PID<float>{ std::stof(argv[3]), std::stof(argv[4]),
-	// 	std::stof(argv[5]) };
-	// state.yaw_pid = PID<float>{ std::stof(argv[6]), std::stof(argv[7]),
-	// 	std::stof(argv[8]) };
+	state.yaw_pid = PID<float>{ std::stof(argv[2]), std::stof(argv[3]),
+		std::stof(argv[4]) };
+	state.roll_pid = PID<float>{ std::stof(argv[5]), std::stof(argv[6]),
+		std::stof(argv[7]) };
 
 	uint64_t step = 0;
 	const float h = 1e-3f;
@@ -126,8 +112,10 @@ int main()
 	// std::ofstream fo("checkup.csv");
 	std::ostream &fo = std::cout;
 
+	debug_quantities<float> debug;
+
 	output_header(fo);
-	output_state(fo, 0.0f, state);
+	output_state(fo, 0.0f, state, debug);
 
 	// float omega = 0.5f;
 	// // float max_yaw = 10.0f * M_PI / 180;
@@ -146,10 +134,14 @@ int main()
 		// 	quant = (1 - std::exp(-omega * t)) * max_rudder_angle;
 		// }
 
+		auto deriv = [&debug](float t, sim_state<float> const &state) {
+			return compute_sim_deriv(t, state, debug);
+		};
+
 		const rk4_result<float, sim_state<float> > res =
-			rk4_step(compute_sim_deriv<float>, t, state, h);
+			rk4_step(deriv, t, state, h);
 		step++;
 		state = res.y;
-		output_state(fo, t, state);
+		output_state(fo, t, state, debug);
 	}
 }

@@ -148,6 +148,8 @@ template <class T> struct debug_quantities {
 	std::optional<T> daggerboard_desired_angle = std::nullopt;
 	T effective_command_yaw;
 	enum stw_regime regime;
+	T rudder_re;
+	Eigen::Vector3<T> rudder_force;
 };
 
 template <class T>
@@ -666,13 +668,15 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 	const v3 command_forward = heading_direction(effective_command_yaw);
 	const v3 command_forward_craft =
 		state.attitude.inverse() * command_forward;
-	const v3 command_forward_craft_flat = flat(command_forward_craft);
+	const v3 command_forward_craft_flat =
+		flat(command_forward_craft).normalized();
 
 	const T yaw_error =
 		nice_sqrt(command_forward_craft_flat.cross(v3::UnitY()).z());
 	// This also works.
 	// const T yaw_error = std::atan2(command_forward_craft.x(), command_forward_craft.y());
-	const T yaw_error_derivative = state.angular_velocity.z();
+	const T yaw_error_derivative =
+		(state.attitude * state.angular_velocity).z();
 
 	const T yawing_torque = state.yaw_pid.p * yaw_error +
 		state.yaw_pid.i * state.yaw_error_integrated +
@@ -892,6 +896,9 @@ sim_deriv<T> compute_sim_deriv(
 			s_rudder_cof_craft, state.density_seawater,
 			state.dynamic_viscosity_seawater, L.chord_rudder,
 			L.span_rudder, *state.foil);
+
+	debug.rudder_re = rudder_contribution.re;
+	debug.rudder_force = rudder_contribution.inertial_force;
 
 	const v3 s_canard_cof_craft = v3{ 0, L.rear_hull_distance_root_canard,
 		-L.radial_distance_canard - L.span_canard / 2 } -
