@@ -6,7 +6,7 @@ set(CMAKE_LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/$<CONFIGURATION>")
 
 add_subdirectory(eigen)
 
-if (true)
+if (NOT testing)
 add_subdirectory(SDL EXCLUDE_FROM_ALL)
 
 find_package(OpenGL COMPONENTS OpenGL GLES2)
