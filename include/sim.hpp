@@ -592,7 +592,6 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 	// Max L/D ratio for this foil occurs somewhere between 0 and 10deg.
 	// Perhaps not limit to that much but design to stay well within that range?
 	// Max lift is generally 45 degrees for NACA0012 until high Re.
-	const T solution_range = 45 * deg;
 
 	const v3 moment_from_everything_minus_daggerboard =
 		moment_from_everything - daggerboard_moment;
@@ -622,16 +621,16 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 		return fc.body_moment.y() - desired_torque_from_daggerboard;
 	};
 
-	const std::optional<T> daggerboard_desired_angle = bisection(
-		moment_func, -solution_range, solution_range, T(1e-2 * deg));
+	const T max_daggerboard_goal_angle =
+		state.foil->aoa_max_l_d(daggerboard_contribution.re) * deg;
+	const std::optional<T> daggerboard_desired_angle =
+		bisection(moment_func, -max_daggerboard_goal_angle,
+			max_daggerboard_goal_angle, T(1e-2 * deg));
 	debug.daggerboard_desired_angle = daggerboard_desired_angle;
 
 	const T rpm = 2 * M_PI / 60;
 	const T max_motor_speed = 6 * rpm;
 	const T speed_scale = 10;
-
-	const T max_daggerboard_goal_angle =
-		state.foil->aoa_max_l_d(daggerboard_contribution.re) * deg;
 	const T goal_daggerboard_angle = std::clamp(
 		daggerboard_desired_angle.value_or(0),
 		-max_daggerboard_goal_angle, max_daggerboard_goal_angle);
@@ -697,13 +696,13 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 		return fc.body_moment.z() - desired_torque_from_rudder;
 	};
 
-	const std::optional<T> rudder_desired_angle =
-		bisection(rudder_moment_func, -solution_range, solution_range,
-			T(1e-2 * deg));
-	debug.rudder_desired_angle = rudder_desired_angle;
-
 	const T max_rudder_goal_angle =
 		state.foil->aoa_max_l_d(rudder_contribution.re) * deg;
+	const std::optional<T> rudder_desired_angle =
+		bisection(rudder_moment_func, -max_rudder_goal_angle,
+			max_rudder_goal_angle, T(1e-2 * deg));
+	debug.rudder_desired_angle = rudder_desired_angle;
+
 	const T goal_rudder_angle = std::clamp(rudder_desired_angle.value_or(0),
 		-max_rudder_goal_angle, max_rudder_goal_angle);
 	const T rudder_angle_error = goal_rudder_angle - state.rudder_angle;
