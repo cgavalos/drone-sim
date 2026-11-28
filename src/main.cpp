@@ -25,9 +25,6 @@ static_assert(std::is_same_v<char, GLchar>);
 #include "vertex.hpp"
 #include "fragment.hpp"
 
-// Simulation numeric type
-using SNT = float;
-
 struct app_state {
 	SDL_Window *window;
 	SDL_GLContext ctx;
@@ -35,14 +32,14 @@ struct app_state {
 	Uint64 start_ticks;
 	Uint64 last_frame_ticks;
 
-	SNT sim_time;
-	sim_state<SNT> state;
-	SNT h;
+	float sim_time;
+	sim_state<float> state;
+	float h;
 
 	GLuint program;
 	GLuint vbo_;
 
-	naca0012<SNT> foil;
+	naca0012<float> foil;
 
 	int hull_offset;
 	int hull_indices;
@@ -194,14 +191,17 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 		return SDL_APP_FAILURE;
 	}
 
-	state->state = default_sim_state<SNT>(
+	state->state = default_sim_state<float>(
 		state->sim_time, layout.value(), state->foil);
 
 	state->state.wind_direction = M_PI / 2;
-	state->state.wind_speed = 5.0f;
+	state->state.wind_speed = 10.0f;
 
 	state->state.sail_angle = -state->state.wind_direction;
-	state->state.command_yaw = 0;
+	state->state.command_yaw = 20 * deg;
+
+	state->state.roll_pid = { 10, 0.5, 12 };
+	state->state.yaw_pid = { 4, 0.05, 6 };
 
 	*appstate = state;
 
@@ -409,7 +409,7 @@ bool glRender(app_state *as)
 	using m4 = Eigen::Matrix4f;
 	const float pi = M_PI;
 
-	sim_state<SNT> &state = as->state;
+	sim_state<float> &state = as->state;
 
 	glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -424,20 +424,26 @@ bool glRender(app_state *as)
 
 	const float current_time = SDL_GetTicks() / 1000.0f;
 
+	debug_quantities<float> debug;
+
+	auto deriv = [&debug](float t, sim_state<float> const &state) {
+		return compute_sim_deriv(t, state, debug);
+	};
+
 	while (as->sim_time < current_time * 1.0f) {
-		const rk4_result<float, sim_state<float> > res = rk4_step(
-			compute_sim_deriv<float>, as->sim_time, state, as->h);
+		const rk4_result<float, sim_state<float> > res =
+			rk4_step(deriv, as->sim_time, state, as->h);
 		as->sim_time = res.t;
 		as->state = res.y;
 	}
 
-	const auto vtw = as->state.velocity_through_water_craft(as->sim_time);
+	const auto vtw = velocity_through_water_craft(as->state, as->sim_time);
 	// std::cout << vtw << "\n";
 	// std::cout << vtw.norm() << "\n";
 	// std::cout << as->state.velocity << "\n";
 	if (current_time - as->last_print > 0.5f) {
 		as->last_print = current_time;
-		const v3 pyr = as->state.pyr() / deg;
+		const v3 pyr = compute_pitch_yaw_roll(as->state) / deg;
 		std::cout << "Yaw: " << pyr.y() << "\n";
 		std::cout << "Roll: " << pyr.z() << "\n";
 		std::cout << "Rudder angle: " << as->state.rudder_angle / deg
@@ -448,32 +454,49 @@ bool glRender(app_state *as)
 		// 	  << desired_daggerboard_angle.value_or(404) / deg << "\n";
 		std::cout << "Sail angle: " << as->state.sail_angle / deg
 			  << "\n";
-		std::cout << "Best sail angle: " << best_sail_angle / deg
+		std::cout << "Best sail angle: " << debug.best_sail_angle / deg
 			  << "\n";
-		std::cout << "Best sail score: " << best_sail_angle_score
+		std::cout << "Best sail score: " << debug.best_sail_angle_score
 			  << "\n";
 		std::cout << "Off-keel velocity: " << vtw.x() << "\n";
 		std::cout << "Forward velocity: " << vtw.y() << "\n";
-		std::cout << "Axial Re: " << axial_re << "\n";
+		std::cout << "Axial Re: " << debug.axial_re << "\n";
 
-		if (rudder_desired_angle.has_value()) {
+		if (debug.rudder_desired_angle.has_value()) {
 			std::cout << "Rudder desired: "
-				  << rudder_desired_angle.value() / deg << "\n";
+				  << debug.rudder_desired_angle.value() / deg
+				  << "\n";
 		} else {
 			std::cout << "Can't find rudder angle!\n";
 		}
 
-		if (daggerboard_desired_angle.has_value()) {
-			std::cout << "Daggerboard desired: "
-				  << daggerboard_desired_angle.value() / deg
-				  << "\n";
+		if (debug.daggerboard_desired_angle.has_value()) {
+			std::cout
+				<< "Daggerboard desired: "
+				<< debug.daggerboard_desired_angle.value() / deg
+				<< "\n";
 		} else {
 			std::cout << "Can't find Daggerboard angle!\n";
 		}
 
-		if (slow_start) {
-			std::cout << "Slow start!\n";
+		std::cout << "Effective command yaw: "
+			  << debug.effective_command_yaw / deg << "\n";
+
+		switch (debug.regime) {
+		case STW_REGIME_REVERSE:
+			std::cout << "Regime: Reversing\n";
+			break;
+		case STW_REGIME_VERY_SLOW:
+			std::cout << "Regime: Very slow\n";
+			break;
+		case STW_REGIME_SLOW:
+			std::cout << "Regime: Slow\n";
+			break;
+		case STW_REGIME_NORMAL:
+			std::cout << "Regime: Normal\n";
+			break;
 		}
+
 		std::cout << "Time: " << as->sim_time << "\n";
 	}
 	// Approx: -2.165 degree roll (left) when yawing with 1deg rudder deflection

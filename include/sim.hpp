@@ -18,34 +18,7 @@
 #include "cylinder_plane.hpp"
 #include "error.hpp"
 #include "craft_layout.hpp"
-
-template <class T>
-Eigen::Quaternion<T> quat_add(Eigen::Quaternion<T> a, Eigen::Quaternion<T> b)
-{
-	return Eigen::Quaternion<T>{ a.w() + b.w(), a.x() + b.x(),
-		a.y() + b.y(), a.z() + b.z() };
-}
-
-template <class T>
-Eigen::Quaternion<T> quaternion_derivative(
-	Eigen::Quaternion<T> quat, Eigen::Vector3<T> omega)
-{
-	T two = 2;
-	T p = omega.x();
-	T q = omega.y();
-	T r = omega.z();
-	T q0 = quat.w();
-	T q1 = quat.x();
-	T q2 = quat.y();
-	T q3 = quat.z();
-
-	return {
-		(0 - p * q1 - q * q2 - r * q3) / two,
-		(p * q0 + 0 + r * q2 - q * q3) / two,
-		(q * q0 - r * q1 + 0 + p * q3) / two,
-		(r * q0 + q * q1 - p * q2 + 0) / two,
-	};
-}
+#include "aero_shapes.hpp"
 
 template <class T> struct sim_deriv {
 	Eigen::Vector3<T> velocity;
@@ -133,23 +106,87 @@ template <class T> struct sim_state {
 
 	naca0012<T> *foil;
 
-	sim_state<T> operator+(sim_deriv<T> deriv) const;
+	sim_state<T> operator+(sim_deriv<T> const &deriv) const;
+};
 
-	Eigen::Vector3<T> velocity_through_water_craft(T time) const;
+template <class T> struct foil_contribution {
+	Eigen::Vector3<T> inertial_force;
+	Eigen::Vector3<T> body_moment;
+	T re;
+	T aoa;
+};
 
-	Eigen::Vector3<T> pyr() const;
+template <class T> struct water_state {
+	Eigen::Vector3<T> normal;
+	Eigen::Vector3<T> velocity;
+	T height;
+	T clip_depth;
+	T density_factor;
+	T mean_fluid_speed;
+};
 
-	Eigen::Vector3<T> wind_velocity_inertial() const;
+template <class T> struct control_response {
+	T rudder_velocity;
+	T daggerboard_velocity;
+	T sail_velocity;
+	T roll_error;
+	T yaw_error;
+};
+
+enum stw_regime {
+	STW_REGIME_REVERSE,
+	STW_REGIME_VERY_SLOW,
+	STW_REGIME_SLOW,
+	STW_REGIME_NORMAL
+};
+
+template <class T> struct debug_quantities {
+	T best_sail_angle = 0;
+	T best_sail_angle_score = 0;
+	T axial_re = 0;
+	std::optional<T> rudder_desired_angle = std::nullopt;
+	std::optional<T> daggerboard_desired_angle = std::nullopt;
+	T effective_command_yaw;
+	enum stw_regime regime;
 };
 
 template <class T>
-Eigen::Vector3<T> sim_state<T>::wind_velocity_inertial() const
+Eigen::Quaternion<T> quat_add(Eigen::Quaternion<T> a, Eigen::Quaternion<T> b)
 {
-	return rotz(-wind_direction) * -Eigen::Vector3<T>::UnitY() * wind_speed;
+	return Eigen::Quaternion<T>{ a.w() + b.w(), a.x() + b.x(),
+		a.y() + b.y(), a.z() + b.z() };
 }
 
 template <class T>
-sim_state<T> sim_state<T>::operator+(sim_deriv<T> deriv) const
+Eigen::Quaternion<T> quaternion_derivative(
+	Eigen::Quaternion<T> quat, Eigen::Vector3<T> omega)
+{
+	T two = 2;
+	T p = omega.x();
+	T q = omega.y();
+	T r = omega.z();
+	T q0 = quat.w();
+	T q1 = quat.x();
+	T q2 = quat.y();
+	T q3 = quat.z();
+
+	return {
+		(0 - p * q1 - q * q2 - r * q3) / two,
+		(p * q0 + 0 + r * q2 - q * q3) / two,
+		(q * q0 - r * q1 + 0 + p * q3) / two,
+		(r * q0 + q * q1 - p * q2 + 0) / two,
+	};
+}
+
+template <class T>
+Eigen::Vector3<T> wind_velocity_inertial(sim_state<T> const &state)
+{
+	return rotz(-state.wind_direction) * -Eigen::Vector3<T>::UnitY() *
+		state.wind_speed;
+}
+
+template <class T>
+sim_state<T> sim_state<T>::operator+(sim_deriv<T> const &deriv) const
 {
 	sim_state<T> ret = *this;
 	ret.position = position + deriv.velocity;
@@ -186,160 +223,12 @@ template <class T> sim_deriv<T> sim_deriv<T>::operator*(T f)
 		roll_error * f, yaw_error * f };
 }
 
-template <class T>
-Eigen::Vector3<T> compute_numerical_buoyancy(sim_state<T> state)
-{
-	using v3 = Eigen::Vector3<T>;
-	v3 total_force = v3::Zero();
-	const v3 s_rear_com = { 0, -state.layout.length_hull / 2, 0 };
-	const T rho = state.seawater_density;
-
-	for (const diff_area<T> &diff_area : *state.hull_body_points) {
-		const v3 s_p_com = diff_area.body_position + s_rear_com;
-		const v3 world_position =
-			state.position + state.attitude * s_p_com;
-
-		const Eigen::Vector2<T> wave_position{ world_position.x(), 0 };
-		const wave_result<T> wave_res = fifth_order_stokes_deep_water(
-			wave_position, state.k, state.eps, state.g);
-
-		const T depth = wave_res.height - world_position.z();
-
-		if (depth < 0) {
-			depth = 0;
-		}
-
-		const T pressure = rho * state.g * depth;
-
-		const v3 world_normal = state.attitude * diff_area.body_normal;
-
-		total_force -= world_normal * (pressure * diff_area.area);
-
-		// std::cout << total_force << std::endl;
-	}
-
-	return total_force;
-}
-
-template <class T> Eigen::Vector3<T> compute_hull_drag(sim_state<T> state)
-{
-	Eigen::Vector3<T> total_force = Eigen::Vector3<T>::Zero();
-	const T rho = state.seawater_density;
-	const T v = state.velocity.norm();
-	const T q = rho * v * v / 2;
-	const T Cd = 1.2f;
-	const T S = state.layout.length_hull * state.layout.diameter_hull;
-	const T drag = -state.velocity.normalized() * Cd * q * S;
-
-	total_force += drag;
-
-	const T m = 5; // kg
-	total_force += Eigen::Vector3<T>::UnitZ() * -state.g * m;
-}
-
 template <class T> void null_check(Eigen::Vector3<T> total_force)
 {
 	if (std::isnan(total_force.x()) || std::isnan(total_force.y()) ||
 		std::isnan(total_force.z())) {
 		exit(EXIT_FAILURE);
 	}
-}
-
-template <class T> struct foil_contribution {
-	Eigen::Vector3<T> inertial_force;
-	Eigen::Vector3<T> body_moment;
-	T aoa;
-};
-
-// Based on frontal area.
-// Valid for Re > 1e4
-template <class T> T cd_finite_cylinder_axial_flow(T L_D)
-{
-	std::array<T, 5> l_d_v{ 0.5, 1, 2, 4, 8 };
-	std::array<T, 5> c_d_v{ 1.1, 0.9, 0.9, 0.9, 1.0 };
-	L_D = std::clamp(L_D, l_d_v.front(), l_d_v.back());
-
-	for (size_t i = 0; i < l_d_v.size() - 1; i++) {
-		if (l_d_v[i] <= L_D && L_D <= l_d_v[i + 1]) {
-			return linear(c_d_v[i], c_d_v[i + 1],
-				quality(L_D, l_d_v[i], l_d_v[i + 1]));
-		}
-	}
-
-	PROGRAMMER_ERROR;
-}
-
-/// Some Cd calc for axial flow at Re >1e4 or 1e5 or something.
-/// Didn't have info for low Re. Blows up at low Re.
-template <class T> T cd_axial_cylinder(T re, T L_D)
-{
-	return 0.78 +
-		0.29 * std::pow(re, -1.0 / 5.0) * std::pow(L_D, 4.0 / 5.0);
-}
-
-// This is called "average" in the text
-// p.624 gives a table of representative drag coefficients for many shapes,
-// including finite cylinders. The finite values--for Re <~ 2e5 by the way--
-// decrease as the length to diameter ratio shrinks.
-// Our expected ratio ~3ft/4in ~= 9 if applied stupidly to the graph would
-// reduce the average drag--which fits the L/D_infinity -> 1.2 value--by a
-// factor of somethigng like 0.9/1.2 ~= 0.75
-template <class T> T cd_smooth_cylinder_cross_flow(T re)
-{
-	std::array<T, 38> re_v{ 0.1, 0.2, 0.4, 0.6, 0.8, 1.0, 2.0, 4.0, 6.0,
-		8.0, 10.0, 20.0, 40.0, 60.0, 80.0, 100.0, 200.0, 400.0, 600.0,
-		800.0, 1000.0, 2000.0, 4000.0, 6000.0, 8000.0, 10000.0, 20000.0,
-		40000.0, 60000.0, 80000.0, 100000.0, 200000.0, 300000.0,
-		400000.0, 500000.0, 600000.0, 800000.0, 1000000.0 };
-	std::array<T, 38> cd_v{ 55.5, 32.459016393442624, 17.258064516129032,
-		12.741935483870968, 9.703703703703704, 8.592592592592592, 5.6,
-		3.9, 3.3666666666666667, 3.033333333333333, 2.8, 2.4,
-		2.2333333333333334, 2.066666666666667, 1.9384615384615385,
-		1.8615384615384616, 1.5538461538461539, 1.2153846153846155,
-		1.0461538461538462, 0.9461538461538461, 0.9076923076923077,
-		0.8384615384615385, 0.9230769230769231, 1.1692307692307693,
-		1.323076923076923, 1.3692307692307693, 1.2615384615384615,
-		1.0461538461538462, 1.0461538461538462, 1.1076923076923078,
-		1.1692307692307693, 1.2923076923076924, 1.0, 0.7083333333333334,
-		0.3125, 0.31875000000000003, 0.34375, 0.359375 };
-
-	re = std::clamp(re, re_v.front(), re_v.back());
-
-	for (size_t i = 0; i < re_v.size() - 1; i++) {
-		if (re_v[i] <= re && re <= re_v[i + 1]) {
-			return linear(cd_v[i], cd_v[i + 1],
-				quality(std::log(re), std::log(re_v[i]),
-					std::log(re_v[i + 1])));
-		}
-	}
-
-	PROGRAMMER_ERROR;
-}
-
-template <class T> T cd_smooth_sphere_cross_flow(T re)
-{
-	std::array<T, 20> re_v{ 0.1, 0.4, 1.0, 4.0, 10.0, 40.0, 100.0, 400.0,
-		1000.0, 4000.0, 10000.0, 40000.0, 100000.0, 200000.0,
-		283076.92307692306, 316923.07692307694, 400000.0, 600000.0,
-		800000.0, 1000000.0 };
-	std::array<T, 20> cd_v{ 219.17808219178082, 58.5, 27.096774193548388,
-		8.444444444444445, 4.45, 1.803030303030303, 1.1363636363636362,
-		0.6583333333333333, 0.5135135135135135, 0.4, 0.4,
-		0.4972972972972973, 0.4648648648648649, 0.4,
-		0.34769230769230774, 0.15500000000000003, 0.08448979591836735,
-		0.08857142857142858, 0.11666666666666667, 0.13833333333333334 };
-
-	re = std::clamp(re, re_v.front(), re_v.back());
-
-	for (size_t i = 0; i < re_v.size() - 1; i++) {
-		if (re_v[i] <= re && re <= re_v[i + 1]) {
-			return linear(cd_v[i], cd_v[i + 1],
-				quality(std::log(re), std::log(re_v[i]),
-					std::log(re_v[i + 1])));
-		}
-	}
-
-	PROGRAMMER_ERROR;
 }
 
 template <class T> bool isnan(Eigen::Vector3<T> const &vec)
@@ -434,6 +323,7 @@ foil_contribution<T> compute_foil_contribution(
 	foil_contribution<T> ret;
 	ret.inertial_force = foil_force;
 	ret.body_moment = foil_moment;
+	ret.re = re_foil;
 	ret.aoa = aoa_foil;
 
 	aan(ret.inertial_force);
@@ -447,15 +337,6 @@ T angle_between(Eigen::Vector3<T> const &v1, Eigen::Vector3<T> const &v2)
 {
 	return std::acos(v1.dot(v2) / v1.norm() / v2.norm());
 }
-
-template <class T> struct water_state {
-	Eigen::Vector3<T> normal;
-	Eigen::Vector3<T> velocity;
-	T height;
-	T clip_depth;
-	T density_factor;
-	T mean_fluid_speed;
-};
 
 template <class T>
 water_state<T> compute_water_state(T time, Eigen::Vector3<T> position,
@@ -541,14 +422,14 @@ std::optional<T> bisection(F zero_func, T low, T high, T eps)
 }
 
 template <class T>
-Eigen::Vector3<T> sim_state<T>::velocity_through_water_craft(T time) const
+Eigen::Vector3<T> velocity_through_water_craft(
+	sim_state<T> const &state, T time)
 {
 	using v3 = Eigen::Vector3<T>;
-	const sim_state<T> &state = *this;
 	const craft_layout<T> &L = state.layout;
 	const v3 s_hull_cof_craft = v3{ 0, L.length_hull / 2, 0 } -
-		mass_properties(
-			layout, sail_angle, daggerboard_angle, rudder_angle)
+		mass_properties(L, state.sail_angle, state.daggerboard_angle,
+			state.rudder_angle)
 			.s_C_R_C;
 	const v3 hull_cof_position_inertial =
 		state.position + state.attitude * s_hull_cof_craft;
@@ -564,10 +445,10 @@ Eigen::Vector3<T> sim_state<T>::velocity_through_water_craft(T time) const
 	return -relative_velocity_hull_craft;
 }
 
-template <class T> Eigen::Vector3<T> sim_state<T>::pyr() const
+template <class T>
+Eigen::Vector3<T> compute_pitch_yaw_roll(sim_state<T> const &state)
 {
 	using v3 = Eigen::Vector3<T>;
-	const sim_state<T> &state = *this;
 	const v3 forward = (state.attitude * v3::UnitY()).normalized();
 	const T pitch = M_PI_2 - std::acos(forward.z());
 	const v3 world_up_in_craft =
@@ -578,44 +459,124 @@ template <class T> Eigen::Vector3<T> sim_state<T>::pyr() const
 	return { pitch, yaw, roll };
 }
 
-// TODO: Use debug object passed into deriv and sub calls to exfil debug info.
-float best_sail_angle = 0;
-float best_sail_angle_score = 0;
-float axial_re = 0;
-std::optional<float> rudder_desired_angle = std::nullopt;
-std::optional<float> daggerboard_desired_angle = std::nullopt;
-bool slow_start = false;
+template <class T> Eigen::Vector3<T> flat(Eigen::Vector3<T> v)
+{
+	return { v.x(), v.y(), 0 };
+}
 
-template <class T> struct control_response {
-	T rudder_velocity;
-	T daggerboard_velocity;
-	T sail_velocity;
-	T roll_error;
-	T yaw_error;
-};
+template <class T> T to_pos_ang(T ang)
+{
+	ang = fmod(ang, 2 * M_PI);
+
+	if (ang < 0) {
+		ang += 2 * M_PI;
+	}
+
+	return ang;
+}
+
+template <class T> T angle_distance(T frm, T to)
+{
+	frm = to_pos_ang(frm);
+	to = to_pos_ang(to);
+
+	const T sail_angle_error_direct = to - frm;
+
+	if (sail_angle_error_direct > M_PI) {
+		return 2 * M_PI - sail_angle_error_direct;
+	} else if (sail_angle_error_direct < -M_PI) {
+		return 2 * M_PI + sail_angle_error_direct;
+	} else {
+		return sail_angle_error_direct;
+	}
+}
+
+template <class T> Eigen::Vector3<T> heading_direction(T heading)
+{
+	return rotz(-heading) * Eigen::Vector3<T>::UnitY();
+}
+
+template <class T> T nice_sqrt(T f)
+{
+	if (f >= 0) {
+		return std::sqrt(f);
+	}
+
+	return -std::sqrt(-f);
+}
 
 template <class T>
 control_response<T> compute_control_response(sim_state<T> const &state,
 	water_state<T> const &hull_water_state,
 	water_state<T> const &rudder_water_state,
 	water_state<T> const &daggerboard_water_state,
+	foil_contribution<T> const &daggerboard_contribution,
+	foil_contribution<T> const &rudder_contribution,
 	const Eigen::Vector3<T> moment_from_everything,
 	const Eigen::Vector3<T> daggerboard_moment,
 	const Eigen::Vector3<T> rudder_moment,
 	const Eigen::Vector3<T> s_daggerboard_cof_craft,
 	const Eigen::Vector3<T> s_rudder_cof_craft,
-	const Eigen::Vector3<T> s_sail_cof_craft)
+	const Eigen::Vector3<T> s_sail_cof_craft, debug_quantities<T> &debug)
 {
+	// Collected observations:
+	// There are different regimes of operation:
+	// * Very slow movement: where roll and yaw control are very limited
+	// * Slow movement: where roll and yaw control are limited but present
+	// * Normal movement: where STW is high enough to support proper control
+	//
+	// Ideally we'd remain in normal movement regime under all circumstances.
+	// Worst case performance concerns require us to consider the other regimes
+	// and plan for making our way out of them.
+	//
+	// Non-normal movement regimes are touchy and should be unburdened as much
+	// as possible. Relax yaw constraints and aim to keep the craft in a good
+	// mid-range tack--beam reach perhaps--to enable the gaining of speed before
+	// following command yaw.
+	//
+	// L/D ratio matters for control surfaces.
+	// It is likely better to operate a surface below desired lift for a time
+	// than to create higher drag than necessary.
+	//
+	// We should have a smart sail setting when sailing into the wind.
+	// We shouldn't sail into the wind in general but having an intelligent
+	// setting when doing so would prevent dumb maneuvers.
+	//
+	// What happens if we're being swept backwards?
+	// What are the goals for each regime?
+	// To reach the next one up, or to maintain normal regime if in normal
+	// regime.
+
 	using v3 = Eigen::Vector3<T>;
 	using m3 = Eigen::Matrix3<T>;
+	constexpr T deg = M_PI / 180;
 
-	const v3 pyr = state.pyr();
+	const v3 pyr = compute_pitch_yaw_roll(state);
 	const craft_layout<T> &L = state.layout;
 
 	// We need to handle slow starts!
-	const T stw = (hull_water_state.velocity - state.velocity).norm();
+	const T stw = (state.attitude.inverse() * state.velocity -
+		hull_water_state.velocity)
+			      .y();
 
-	slow_start = stw < 0.0f;
+	enum stw_regime regime;
+
+	if (stw < 0) {
+		regime = STW_REGIME_REVERSE;
+	} else if (stw < T(0.2)) {
+		regime = STW_REGIME_VERY_SLOW;
+	} else if (stw < T(0.7)) {
+		regime = STW_REGIME_SLOW;
+	} else {
+		regime = STW_REGIME_NORMAL;
+	}
+
+	const v3 wvi = wind_velocity_inertial(state);
+
+	// const bool sailing_into_wind =
+	// 	angle_between(flat(state.velocity), wvi) <= 45 * deg;
+
+	debug.regime = regime;
 
 	// Roll control
 	// It works like this:
@@ -626,11 +587,10 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 	//
 	// Take these two output torques, compute the daggerboard angle necessary to
 	// produce them, and command the daggerboard to that angle.
-	constexpr T deg = M_PI / 180;
 	// Max L/D ratio for this foil occurs somewhere between 0 and 10deg.
 	// Perhaps not limit to that much but design to stay well within that range?
-	const T maximum_daggerboard_angle = 15 * deg;
-	const T maximum_rudder_angle = 15 * deg;
+	// Max lift is generally 45 degrees for NACA0012 until high Re.
+	const T solution_range = 45 * deg;
 
 	const v3 moment_from_everything_minus_daggerboard =
 		moment_from_everything - daggerboard_moment;
@@ -660,18 +620,20 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 		return fc.body_moment.y() - desired_torque_from_daggerboard;
 	};
 
-	daggerboard_desired_angle = bisection(moment_func,
-		-maximum_daggerboard_angle, maximum_daggerboard_angle,
-		T(1e-2 * deg));
+	const std::optional<T> daggerboard_desired_angle = bisection(
+		moment_func, -solution_range, solution_range, T(1e-2 * deg));
+	debug.daggerboard_desired_angle = daggerboard_desired_angle;
 
 	const T rpm = 2 * M_PI / 60;
 	const T max_motor_speed = 6 * rpm;
 	const T speed_scale = 10;
-	const T really_desired_daggerboard_angle = slow_start ?
-		T(0) :
-		daggerboard_desired_angle.value_or(state.daggerboard_angle);
-	const T angle_error =
-		really_desired_daggerboard_angle - state.daggerboard_angle;
+
+	const T max_daggerboard_goal_angle =
+		state.foil->aoa_max_l_d(daggerboard_contribution.re) * deg;
+	const T goal_daggerboard_angle = std::clamp(
+		daggerboard_desired_angle.value_or(0),
+		-max_daggerboard_goal_angle, max_daggerboard_goal_angle);
+	const T angle_error = goal_daggerboard_angle - state.daggerboard_angle;
 	const T command_motor_speed = angle_error * speed_scale;
 
 	const T daggerboard_velocity = std::clamp(
@@ -681,19 +643,31 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 	const v3 moment_from_everything_minus_rudder =
 		moment_from_everything - rudder_moment;
 
-	const v3 command_forward = rotz(-state.command_yaw) * v3::UnitY();
+	// This varies by regime.
+	T effective_command_yaw = state.command_yaw;
+	const v3 flat_forward = flat(state.attitude * v3::UnitY());
+
+	if (regime != STW_REGIME_NORMAL) {
+		// Pick closest beam reach.
+		T beam_reach_1 = state.wind_direction + M_PI_2;
+		T beam_reach_2 = state.wind_direction - M_PI_2;
+
+		if (angle_between(
+			    heading_direction(beam_reach_1), flat_forward) <
+			angle_between(heading_direction(beam_reach_2),
+				flat_forward)) {
+			effective_command_yaw = beam_reach_1;
+		} else {
+			effective_command_yaw = beam_reach_2;
+		}
+	}
+
+	debug.effective_command_yaw = effective_command_yaw;
+	const v3 command_forward = heading_direction(effective_command_yaw);
 	const v3 command_forward_craft =
 		state.attitude.inverse() * command_forward;
-	const v3 command_forward_craft_flat =
-		v3{ command_forward_craft.x(), command_forward_craft.y(), 0 };
+	const v3 command_forward_craft_flat = flat(command_forward_craft);
 
-	auto nice_sqrt = [](auto f) {
-		if (f >= 0) {
-			return std::sqrt(f);
-		}
-
-		return -std::sqrt(-f);
-	};
 	const T yaw_error =
 		nice_sqrt(command_forward_craft_flat.cross(v3::UnitY()).z());
 	// This also works.
@@ -719,14 +693,16 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 		return fc.body_moment.z() - desired_torque_from_rudder;
 	};
 
-	rudder_desired_angle = bisection(rudder_moment_func,
-		-maximum_rudder_angle, maximum_rudder_angle, T(1e-2 * deg));
+	const std::optional<T> rudder_desired_angle =
+		bisection(rudder_moment_func, -solution_range, solution_range,
+			T(1e-2 * deg));
+	debug.rudder_desired_angle = rudder_desired_angle;
 
-	const T rudder_really_desired_angle = false && slow_start ?
-		0 :
-		rudder_desired_angle.value_or(state.rudder_angle);
-	const T rudder_angle_error =
-		rudder_really_desired_angle - state.rudder_angle;
+	const T max_rudder_goal_angle =
+		state.foil->aoa_max_l_d(rudder_contribution.re) * deg;
+	const T goal_rudder_angle = std::clamp(rudder_desired_angle.value_or(0),
+		-max_rudder_goal_angle, max_rudder_goal_angle);
+	const T rudder_angle_error = goal_rudder_angle - state.rudder_angle;
 	const T command_rudder_motor_speed = rudder_angle_error * speed_scale;
 
 	const T rudder_velocity = std::clamp(
@@ -734,31 +710,26 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 
 	const auto angle_increments = 360;
 
-	const v3 wind_velocity_inertial = state.wind_velocity_inertial();
-
 	auto score = [&](T angle) {
 		const m3 foil_frame_to_craft = rotz(angle);
-		const foil_contribution<T> fc = compute_foil_contribution(
-			wind_velocity_inertial, foil_frame_to_craft,
-			state.attitude, state.velocity, state.angular_velocity,
-			s_sail_cof_craft, state.density_air,
-			state.dynamic_viscosity_air, L.chord_sail, L.span_sail,
-			*state.foil);
+		const foil_contribution<T> fc = compute_foil_contribution(wvi,
+			foil_frame_to_craft, state.attitude, state.velocity,
+			state.angular_velocity, s_sail_cof_craft,
+			state.density_air, state.dynamic_viscosity_air,
+			L.chord_sail, L.span_sail, *state.foil);
 		const v3 craft_force =
 			state.attitude.inverse() * fc.inertial_force;
 
-		if (slow_start && fc.aoa > 25) {
-			return T(-1000);
-		}
-
-		const v3 craft_velocity =
-			state.attitude.inverse() * state.velocity;
-
-		if (craft_velocity.y() < 0.2f) {
+		switch (regime) {
+		case STW_REGIME_REVERSE:
+		case STW_REGIME_VERY_SLOW:
+			// Avoid excessive off-keel force.
 			return craft_force.normalized().y();
+		case STW_REGIME_SLOW:
+		case STW_REGIME_NORMAL:
+			// Go for max forward force.
+			return craft_force.y();
 		}
-
-		return craft_force.y();
 	};
 
 	std::vector<std::pair<T, T> > scores_by_angle;
@@ -769,8 +740,8 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 		scores_by_angle.push_back({ angle, score(angle) });
 	}
 
-	best_sail_angle = state.sail_angle;
-	best_sail_angle_score = -1000;
+	T best_sail_angle = state.sail_angle;
+	T best_sail_angle_score = -1000;
 	constexpr auto window_width = 2;
 	std::array<T, window_width * 2 + 1> window;
 
@@ -780,31 +751,6 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 		}
 
 		return v % m;
-	};
-
-	auto to_pos_ang = [](T ang) {
-		ang = fmod(ang, 2 * M_PI);
-
-		if (ang < 0) {
-			ang += 2 * M_PI;
-		}
-
-		return ang;
-	};
-
-	auto angle_distance = [&](T frm, T to) -> T {
-		frm = to_pos_ang(frm);
-		to = to_pos_ang(to);
-
-		const T sail_angle_error_direct = to - frm;
-
-		if (sail_angle_error_direct > M_PI) {
-			return 2 * M_PI - sail_angle_error_direct;
-		} else if (sail_angle_error_direct < -M_PI) {
-			return 2 * M_PI + sail_angle_error_direct;
-		} else {
-			return sail_angle_error_direct;
-		}
 	};
 
 	const T sail_angle_threshold = 45 * deg;
@@ -831,6 +777,9 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 		}
 	}
 
+	debug.best_sail_angle = best_sail_angle;
+	debug.best_sail_angle_score = best_sail_angle_score;
+
 	const T sail_angle_error =
 		angle_distance(state.sail_angle, best_sail_angle);
 	const T command_sail_motor_speed = sail_angle_error * speed_scale;
@@ -848,7 +797,8 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 }
 
 template <class T>
-sim_deriv<T> compute_sim_deriv(T time, sim_state<T> const &state)
+sim_deriv<T> compute_sim_deriv(
+	T time, sim_state<T> const &state, debug_quantities<T> &debug)
 {
 	using v3 = Eigen::Vector3<T>;
 	// using m3 = Eigen::Matrix3<T>;
@@ -910,16 +860,16 @@ sim_deriv<T> compute_sim_deriv(T time, sim_state<T> const &state)
 		state.daggerboard_angle, state.rudder_angle);
 
 	// Compute lift, drag, and moment for each foil.
-	const v3 wind_velocity_inertial = state.wind_velocity_inertial();
+	const v3 wvi = wind_velocity_inertial(state);
 	const v3 s_sail_cof_craft = v3{ 0, L.rear_hull_distance_root_sail,
 		L.radial_distance_sail + L.span_sail / 2 } -
 		mp.s_C_R_C;
 	const foil_contribution<T> sail_contribution =
-		compute_foil_contribution(wind_velocity_inertial,
-			mp.sail_frame_to_craft, state.attitude, state.velocity,
-			state.angular_velocity, s_sail_cof_craft,
-			state.density_air, state.dynamic_viscosity_air,
-			L.chord_sail, L.span_sail, *state.foil);
+		compute_foil_contribution(wvi, mp.sail_frame_to_craft,
+			state.attitude, state.velocity, state.angular_velocity,
+			s_sail_cof_craft, state.density_air,
+			state.dynamic_viscosity_air, L.chord_sail, L.span_sail,
+			*state.foil);
 
 	// TODO: Have this water velocity vary and account for wave velocity!
 	// No single water velocity!
@@ -1043,9 +993,9 @@ sim_deriv<T> compute_sim_deriv(T time, sim_state<T> const &state)
 	const T craft_frontal_area =
 		pi * L.outer_diameter_hull * L.outer_diameter_hull / 4;
 	// const T L_D = L.length_hull / L.outer_diameter_hull;
-	axial_re = along_axis_u * L.outer_diameter_hull *
+	const T axial_re = along_axis_u * L.outer_diameter_hull *
 		state.density_seawater / state.dynamic_viscosity_seawater;
-	(void)axial_re;
+	debug.axial_re = axial_re;
 	// const T cd_frontal = cd_axial_cylinder(axial_re, L_D);
 	// const T cd_frontal = cd_finite_cylinder_axial_flow(L_D);
 	const T cd_frontal = 0.04; // Something more streamlined?
@@ -1179,9 +1129,10 @@ sim_deriv<T> compute_sim_deriv(T time, sim_state<T> const &state)
 
 	const control_response<T> cresp = compute_control_response(state,
 		hull_water_state, rudder_water_state, daggerboard_water_state,
-		craft_moments, daggerboard_contribution.body_moment,
+		daggerboard_contribution, rudder_contribution, craft_moments,
+		daggerboard_contribution.body_moment,
 		rudder_contribution.body_moment, s_daggerboard_cof_craft,
-		s_rudder_cof_craft, s_sail_cof_craft);
+		s_rudder_cof_craft, s_sail_cof_craft, debug);
 
 	aan(inertial_forces);
 	aan(craft_moments);
@@ -1205,97 +1156,6 @@ sim_deriv<T> compute_sim_deriv(T time, sim_state<T> const &state)
 	ret.yaw_error = cresp.yaw_error;
 
 	return ret;
-}
-
-template <class T>
-void gen_hull_body_points(
-	std::vector<diff_area<T> > &hull_body_points, craft_layout<T> layout)
-{
-	T L = layout.length_hull;
-	T D = layout.outer_diameter_hull;
-
-	T side_area = M_PI * D * L;
-	T circle_area = M_PI * D * D / 4;
-
-	int decimate = 2;
-
-	int div_circle = 6 / decimate;
-	T circle_element_length = 1.0 / div_circle;
-
-	std::vector<diff_area<T> > circle_side_areas;
-
-	for (int x = 0; x < div_circle; x++) {
-		for (int y = 0; y < div_circle; y++) {
-			T xp = circle_element_length / 2 +
-				x * circle_element_length;
-			xp = xp * 2 - 1;
-			T yp = circle_element_length / 2 +
-				y * circle_element_length;
-			yp = yp * 2 - 1;
-
-			if (xp * xp + yp * yp > 1) {
-				continue;
-			}
-
-			diff_area<T> thisn;
-			thisn.body_normal = Eigen::Vector3<T>{ 0, -1, 0 };
-			thisn.body_position =
-				Eigen::Vector3<T>{ xp * D / 2, 0, yp * D / 2 };
-			circle_side_areas.push_back(thisn);
-		}
-	}
-
-	T each_area = circle_area / circle_side_areas.size();
-
-	for (diff_area<T> &a : circle_side_areas) {
-		a.area = each_area;
-	}
-
-	for (diff_area<T> const &a : circle_side_areas) {
-		hull_body_points.push_back(a);
-		diff_area<T> front_a = a;
-		front_a.body_normal.y() = 1;
-		front_a.body_position.y() = L;
-		hull_body_points.push_back(front_a);
-	}
-
-	int div_side_ang = 10 / decimate;
-	int div_side_length = 20 / decimate;
-
-	std::vector<diff_area<T> > side_ones;
-
-	for (int t = 0; t < div_side_ang; t++) {
-		for (int l = 0; l < div_side_length; l++) {
-			T theta = 2 * M_PI * t / div_side_ang;
-			T x = std::sin(theta) * D / 2;
-			T z = std::cos(theta) * D / 2;
-			T dl = L / div_side_length;
-			T y = dl / 2 + dl * l;
-
-			Eigen::Vector3<T> n{ x, 0, z };
-			n = n.normalized();
-
-			diff_area<T> thisn;
-			thisn.body_position = { x, y, z };
-			thisn.body_normal = n;
-			side_ones.push_back(thisn);
-		}
-	}
-
-	T side_each_area = side_area / side_ones.size();
-
-	for (diff_area<T> &a : side_ones) {
-		a.area = side_each_area;
-	}
-
-	for (diff_area<T> const &a : side_ones) {
-		hull_body_points.push_back(a);
-	}
-
-	// for (Eigen::Vector3<T> a : hull_body_points) {
-	// 	std::cout << a.body_position.x() << "," << a.body_position.y() <<
-	// 		"," << a.body_position.z() << std::endl;
-	// }
 }
 
 #endif
