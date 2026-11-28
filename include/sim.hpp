@@ -646,7 +646,7 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 
 	// This varies by regime.
 	T effective_command_yaw = state.command_yaw;
-	const v3 flat_forward = flat(state.attitude * v3::UnitY());
+	const v3 flat_forward = flat(state.attitude * v3::UnitY()).normalized();
 
 	if (regime != STW_REGIME_NORMAL) {
 		// Pick closest beam reach.
@@ -665,15 +665,7 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 
 	debug.effective_command_yaw = effective_command_yaw;
 	const v3 command_forward = heading_direction(effective_command_yaw);
-	const v3 command_forward_craft =
-		state.attitude.inverse() * command_forward;
-	const v3 command_forward_craft_flat =
-		flat(command_forward_craft).normalized();
-
-	const T yaw_error =
-		nice_sqrt(command_forward_craft_flat.cross(v3::UnitY()).z());
-	// This also works.
-	// const T yaw_error = std::atan2(command_forward_craft.x(), command_forward_craft.y());
+	const T yaw_error = std::asin(command_forward.cross(flat_forward).z());
 	const T yaw_error_derivative =
 		(state.attitude * state.angular_velocity).z();
 
