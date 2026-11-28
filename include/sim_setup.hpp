@@ -158,9 +158,12 @@ sim_state<T> default_sim_state(T start_time, naca0012<T> &foil)
 	state.angular_velocity = v3::Zero();
 
 	// Positive rudder deflection should turn the craft right
-	state.rudder_angle = 10 * deg;
+	state.rudder_angle = 0;
 	state.daggerboard_angle = 0;
 	state.sail_angle = 0;
+
+	state.roll_pid = { 10, 0.5, 12 };
+	state.yaw_pid = { 8, 0.1, 12 };
 
 	const water_state<T> wstate = compute_water_state(start_time,
 		state.position, 0.0f, 0.0f, state.wave_direction,

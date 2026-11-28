@@ -67,6 +67,8 @@ struct app_state {
 
 	float wave_ramp_up_time;
 	float desired_wave_height;
+
+	float last_print;
 };
 
 static bool glInit(app_state *as);
@@ -177,6 +179,31 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 	state->h = 1e-3;
 
 	state->state = default_sim_state<SNT>(state->sim_time, state->foil);
+
+	state->state.wind_direction = M_PI / 2;
+	state->state.wind_speed = 5.0f;
+
+	state->state.sail_angle = -state->state.wind_direction;
+	state->state.command_yaw = 0;
+
+	auto &L = state->state.layout;
+	const float aspect_ratio = 5;
+	L.span_sail = 2.5 * foot;
+	L.chord_sail = L.span_sail / aspect_ratio;
+
+	L.length_hull = 4 * foot;
+	L.rear_hull_distance_root_canard = 3.5 * foot;
+
+	L.span_canard = 1.5 * foot;
+	L.chord_canard = L.span_canard / aspect_ratio;
+
+	L.span_rudder = 2 * foot;
+	L.chord_rudder = L.span_rudder / aspect_ratio;
+
+	L.radial_distance_daggerboard = 1 * foot;
+	L.span_daggerboard = 3 * foot;
+	L.chord_daggerboard = L.span_daggerboard / aspect_ratio;
+	// state->state.layout.span_sail / aspect_ratio;
 
 	*appstate = state;
 
@@ -410,22 +437,34 @@ bool glRender(app_state *as)
 	// std::cout << vtw << "\n";
 	// std::cout << vtw.norm() << "\n";
 	// std::cout << as->state.velocity << "\n";
-	const v3 pyr = as->state.pyr() / deg;
-	std::cout << "Yaw: " << pyr.y() << "\n";
-	std::cout << "Roll: " << pyr.z() << "\n";
-	std::cout << "Rudder angle: " << as->state.rudder_angle / deg << "\n";
-	std::cout << "Daggerboard angle: " << as->state.daggerboard_angle / deg
-		  << "\n";
-	std::cout << "Desired daggerboard angle: "
-		  << desired_daggerboard_angle.value_or(404) / deg << "\n";
-	std::cout << "Off-keel velocity: " << vtw.x() << "\n";
-	std::cout << "Foward velocity: " << vtw.y() << "\n";
+	if (current_time - as->last_print > 0.5f) {
+		as->last_print = current_time;
+		const v3 pyr = as->state.pyr() / deg;
+		std::cout << "Yaw: " << pyr.y() << "\n";
+		std::cout << "Roll: " << pyr.z() << "\n";
+		std::cout << "Rudder angle: " << as->state.rudder_angle / deg
+			  << "\n";
+		std::cout << "Daggerboard angle: "
+			  << as->state.daggerboard_angle / deg << "\n";
+		// std::cout << "Desired daggerboard angle: "
+		// 	  << desired_daggerboard_angle.value_or(404) / deg << "\n";
+		std::cout << "Sail angle: " << as->state.sail_angle / deg
+			  << "\n";
+		std::cout << "Best sail angle: " << best_sail_angle / deg
+			  << "\n";
+		std::cout << "Best sail score: " << best_sail_angle_score
+			  << "\n";
+		std::cout << "Off-keel velocity: " << vtw.x() << "\n";
+		std::cout << "Forward velocity: " << vtw.y() << "\n";
+		std::cout << "Axial Re: " << axial_re << "\n";
+		std::cout << "Time: " << as->sim_time << "\n";
+	}
 	// Approx: -2.165 degree roll (left) when yawing with 1deg rudder deflection
 
 	// const float dist = 2;
 	const v3 camera_position =
 		// v3{10, 0, 10};
-		state.position + v3{ 1, -1, 1 }.normalized() * 3.0f;
+		state.position + v3{ 1, -1, 1 }.normalized() * 2.0f;
 
 	const auto aspect_ratio = static_cast<float>(w) / h;
 
