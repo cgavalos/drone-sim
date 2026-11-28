@@ -51,7 +51,6 @@ std::ostream &operator<<(std::ostream &o, Eigen::Vector3<T> v)
 int main()
 {
 	//int argc, char *argv[]
-	using T = float;
 	// using v3 = Eigen::Vector3f;
 
 	// if (argc != 9) {
@@ -64,17 +63,30 @@ int main()
 
 	// bool is_rotating = rotating == "y";
 
-	naca0012<T> foil;
+	naca0012<float> foil;
 
-	const auto prospective_layout = standard_layout<T>(0.25f, 0.55f, 0.5f);
+	const auto prospective_layout =
+		standard_layout<float>(0.25f, 0.55f, 0.5f);
+
+	const auto other_layout = smart_layout<float>(0.25f, 0.55f, 0.5f,
+		3 * foot, 2 * foot, 3 * inch, 1.5 * foot, 1 * foot,
+		0.75 * foot);
 
 	if (!prospective_layout.has_value()) {
-		std::cerr
-			<< "Craft weighs too much! Adjust layout to allow for requested draft!\n";
+		std::cerr << "Failed to generate standard layout!\n";
 		exit(EXIT_FAILURE);
 	}
 
-	sim_state<T> state =
+	if (!other_layout.has_value()) {
+		std::cerr << "Failed to generate \"smart\" layout!\n";
+		exit(EXIT_FAILURE);
+	}
+
+	const craft_mass_properties<float> cmp =
+		mass_properties(other_layout.value(), 0.0f, 0.0f, 0.0f);
+	(void)cmp;
+
+	sim_state<float> state =
 		default_sim_state(0.0f, prospective_layout.value(), foil);
 	// state.wind_direction = M_PI / 2;
 	// state.wind_speed = 5.0f;
@@ -108,8 +120,8 @@ int main()
 	// 	std::stof(argv[8]) };
 
 	uint64_t step = 0;
-	const T h = 1e-3f;
-	const T t_end = 40.0f;
+	const float h = 1e-3f;
+	const float t_end = 40.0f;
 
 	// std::ofstream fo("checkup.csv");
 	std::ostream &fo = std::cout;
@@ -122,7 +134,7 @@ int main()
 	// float max_rudder_angle = 4.0f * M_PI / 180;
 
 	while (step * h < t_end) {
-		const T t = step * h;
+		const float t = step * h;
 		assert(std::abs(state.attitude.norm() - 1) < 1e-6f);
 
 		// float& quant = state.rudder_angle;
@@ -134,8 +146,8 @@ int main()
 		// 	quant = (1 - std::exp(-omega * t)) * max_rudder_angle;
 		// }
 
-		const rk4_result<T, sim_state<T> > res =
-			rk4_step(compute_sim_deriv<T>, t, state, h);
+		const rk4_result<float, sim_state<float> > res =
+			rk4_step(compute_sim_deriv<float>, t, state, h);
 		step++;
 		state = res.y;
 		output_state(fo, t, state);

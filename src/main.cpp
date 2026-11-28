@@ -178,32 +178,30 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 	state->sim_time = 0.0f;
 	state->h = 1e-3;
 
-	state->state = default_sim_state<SNT>(state->sim_time, state->foil);
+	const float daggerboard_to_sail_ratio = 1.0f;
+	const float sail_span = 2.5 * foot;
+	const float daggerboard_radial = 3 * foot;
+	const float daggerboard_span = sail_span * daggerboard_to_sail_ratio;
+	const float rudder_span = 2 * foot;
+	const float canard_span = 1.5 * foot;
+	const float hull_length = 5 * foot;
+	const std::optional<craft_layout<float> > layout = smart_layout<float>(
+		0.25f, 0.55f, 0.5f, hull_length, sail_span, daggerboard_radial,
+		daggerboard_span, rudder_span, canard_span);
+
+	if (!layout.has_value()) {
+		std::cerr << "Failed to create smart layout!\n";
+		return SDL_APP_FAILURE;
+	}
+
+	state->state = default_sim_state<SNT>(
+		state->sim_time, layout.value(), state->foil);
 
 	state->state.wind_direction = M_PI / 2;
 	state->state.wind_speed = 5.0f;
 
 	state->state.sail_angle = -state->state.wind_direction;
 	state->state.command_yaw = 0;
-
-	auto &L = state->state.layout;
-	const float aspect_ratio = 5;
-	L.span_sail = 2.5 * foot;
-	L.chord_sail = L.span_sail / aspect_ratio;
-
-	L.length_hull = 4 * foot;
-	L.rear_hull_distance_root_canard = 3.5 * foot;
-
-	L.span_canard = 1.5 * foot;
-	L.chord_canard = L.span_canard / aspect_ratio;
-
-	L.span_rudder = 2 * foot;
-	L.chord_rudder = L.span_rudder / aspect_ratio;
-
-	L.radial_distance_daggerboard = 1 * foot;
-	L.span_daggerboard = 3 * foot;
-	L.chord_daggerboard = L.span_daggerboard / aspect_ratio;
-	// state->state.layout.span_sail / aspect_ratio;
 
 	*appstate = state;
 
@@ -457,6 +455,25 @@ bool glRender(app_state *as)
 		std::cout << "Off-keel velocity: " << vtw.x() << "\n";
 		std::cout << "Forward velocity: " << vtw.y() << "\n";
 		std::cout << "Axial Re: " << axial_re << "\n";
+
+		if (rudder_desired_angle.has_value()) {
+			std::cout << "Rudder desired: "
+				  << rudder_desired_angle.value() / deg << "\n";
+		} else {
+			std::cout << "Can't find rudder angle!\n";
+		}
+
+		if (daggerboard_desired_angle.has_value()) {
+			std::cout << "Daggerboard desired: "
+				  << daggerboard_desired_angle.value() / deg
+				  << "\n";
+		} else {
+			std::cout << "Can't find Daggerboard angle!\n";
+		}
+
+		if (slow_start) {
+			std::cout << "Slow start!\n";
+		}
 		std::cout << "Time: " << as->sim_time << "\n";
 	}
 	// Approx: -2.165 degree roll (left) when yawing with 1deg rudder deflection
@@ -528,7 +545,9 @@ bool glRender(app_state *as)
 		glDrawArrays(GL_TRIANGLES, o, ni);
 	};
 
-	const v3 s_com_r_c = state.s_COM_R_C();
+	const v3 s_com_r_c = mass_properties(state.layout, state.sail_angle,
+		state.daggerboard_angle, state.rudder_angle)
+				     .s_C_R_C;
 	const v3 s_r_com = -s_com_r_c;
 	const v3 s_o_r{ 0, state.layout.length_hull / 2, 0 };
 	const m4 hull_to_world = trans(state.position) *

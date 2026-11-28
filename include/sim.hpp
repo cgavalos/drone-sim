@@ -538,8 +538,10 @@ Eigen::Vector3<T> sim_state<T>::velocity_through_water_craft(T time) const
 	using v3 = Eigen::Vector3<T>;
 	const sim_state<T> &state = *this;
 	const craft_layout<T> &L = state.layout;
-	const v3 s_hull_cof_craft =
-		v3{ 0, L.length_hull / 2, 0 } - layout.s_COM_R_C();
+	const v3 s_hull_cof_craft = v3{ 0, L.length_hull / 2, 0 } -
+		mass_properties(
+			layout, sail_angle, daggerboard_angle, rudder_angle)
+			.s_C_R_C;
 	const v3 hull_cof_position_inertial =
 		state.position + state.attitude * s_hull_cof_craft;
 	const water_state<T> hull_water_state = compute_water_state(time,
@@ -571,6 +573,9 @@ template <class T> Eigen::Vector3<T> sim_state<T>::pyr() const
 float best_sail_angle = 0;
 float best_sail_angle_score = 0;
 float axial_re = 0;
+std::optional<float> rudder_desired_angle = std::nullopt;
+std::optional<float> daggerboard_desired_angle = std::nullopt;
+bool slow_start = false;
 
 template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 {
@@ -888,7 +893,7 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 	// Motor for testing
 	const T speed = state.velocity.norm();
 	const T target_speed = 2;
-	const T motor_p = 100;
+	const T motor_p = 0;
 	const v3 motor_force = state.attitude *
 		(v3::UnitY() *
 			std::max(motor_p * (target_speed - speed), T(0)));
@@ -898,7 +903,7 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 	// We need to handle slow starts!
 	const v3 relative_velocity = hull_water_state.velocity - state.velocity;
 
-	const bool slow_start = relative_velocity.norm() < 0.1f;
+	slow_start = relative_velocity.norm() < 0.0f;
 
 	// Roll control
 	// It works like this:
@@ -912,8 +917,8 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 	constexpr T deg = M_PI / 180;
 	// Max L/D ratio for this foil occurs somewhere between 0 and 10deg.
 	// Perhaps not limit to that much but design to stay well within that range?
-	const T maximum_daggerboard_angle = 30 * deg;
-	const T maximum_rudder_angle = 30 * deg;
+	const T maximum_daggerboard_angle = 15 * deg;
+	const T maximum_rudder_angle = 15 * deg;
 
 	const v3 moment_from_everything_minus_daggerboard =
 		sail_contribution.body_moment +
@@ -936,9 +941,6 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 	const T desired_torque_from_daggerboard =
 		righting_torque + -moment_from_everything_minus_daggerboard.y();
 
-	T low_command_angle = -maximum_daggerboard_angle;
-	T high_command_angle = maximum_daggerboard_angle;
-
 	auto moment_func = [&](T angle) {
 		const m3 foil_frame_to_craft = rotz(angle);
 		const foil_contribution<T> fc = compute_foil_contribution(
@@ -951,9 +953,9 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 		return fc.body_moment.y() - desired_torque_from_daggerboard;
 	};
 
-	const std::optional<T> daggerboard_desired_angle =
-		bisection(moment_func, low_command_angle, high_command_angle,
-			T(1e-2 * deg));
+	daggerboard_desired_angle = bisection(moment_func,
+		-maximum_daggerboard_angle, maximum_daggerboard_angle,
+		T(1e-2 * deg));
 
 	const T rpm = 2 * M_PI / 60;
 	const T max_motor_speed = 6 * rpm;
@@ -1015,9 +1017,8 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 		return fc.body_moment.z() - desired_torque_from_rudder;
 	};
 
-	const std::optional<T> rudder_desired_angle =
-		bisection(rudder_moment_func, -maximum_rudder_angle,
-			maximum_rudder_angle, T(1e-2 * deg));
+	rudder_desired_angle = bisection(rudder_moment_func,
+		-maximum_rudder_angle, maximum_rudder_angle, T(1e-2 * deg));
 
 	const T rudder_really_desired_angle = false && slow_start ?
 		0 :
@@ -1044,6 +1045,13 @@ template <class T> sim_deriv<T> compute_sim_deriv(T time, sim_state<T> state)
 
 		if (slow_start && fc.aoa > 25) {
 			return T(-1000);
+		}
+
+		const v3 craft_velocity =
+			state.attitude.inverse() * state.velocity;
+
+		if (craft_velocity.y() < 0.2f) {
+			return craft_force.normalized().y();
 		}
 
 		return craft_force.y();

@@ -120,7 +120,9 @@ std::optional<craft_layout<T> > standard_layout(T sail_infill_fraction,
 template <class T>
 std::optional<craft_layout<T> > smart_layout(T sail_infill_fraction,
 	T rudder_daggerboard_infill_fraction,
-	T approximate_draft_to_diameter_ratio)
+	T approximate_draft_to_diameter_ratio, T hull_length, T sail_span,
+	T daggerboard_radial_distance, T daggerboard_span, T rudder_span,
+	T canard_span)
 {
 	const T pi = M_PI;
 
@@ -129,94 +131,87 @@ std::optional<craft_layout<T> > smart_layout(T sail_infill_fraction,
 	// Therefore: Minimize deflections of canard and daggerboard.
 	//
 	// Minimize drag from canard:
-	// Therefore: Minimize off-hull force
+	// Therefore: Minimize right force, keep craft facing forward
 	//
 	// Minimize drag from daggerboard.
-	// Therefore: minimize roll moment
+	// Therefore: minimize roll moment, maximize daggerboard L/D
 	//
 	// Sail and daggerboard should generate minimal yawing moment.
 	// Pitch and roll moment are unavoidable.
 	// Therefore: Sail and daggerboard are placed "coincident" with COM.
 	// Rear hull distance of sail and daggerboard is equal.
 
-	craft_layout<T> layout;
-	layout.length_hull = 3 * foot;
-	layout.inner_diameter_hull = pvc_4in_schedule_40_inner_diameter;
-	layout.outer_diameter_hull = pvc_4in_schedule_40_outer_diameter;
-	layout.density_hull_wall = pvc_density;
+	// Procedure: Find rear hull distance at which daggerboard and sail are
+	// "coincident" with com.
 
-	layout.density_hull_innards = 0;
+	auto gen_layout = [=](T rear_distance, T diameter_ballast) {
+		craft_layout<T> layout;
+		layout.length_hull = hull_length;
+		layout.inner_diameter_hull = pvc_4in_schedule_40_inner_diameter;
+		layout.outer_diameter_hull = pvc_4in_schedule_40_outer_diameter;
+		layout.density_hull_wall = pvc_density;
 
-	const T aspect_ratio = 5;
-	layout.span_sail = 2 * foot;
-	layout.chord_sail = layout.span_sail / aspect_ratio;
-	layout.radial_distance_sail = 3 * inch;
+		layout.density_hull_innards = 0;
 
-	layout.span_rudder = 1 * foot;
-	layout.chord_rudder = layout.span_rudder / aspect_ratio;
-	layout.radial_distance_rudder = 3 * inch;
+		const T aspect_ratio = 5;
+		layout.span_sail = sail_span;
+		layout.chord_sail = layout.span_sail / aspect_ratio;
+		layout.radial_distance_sail = 3 * inch;
 
-	layout.span_daggerboard = 1.5 * foot;
-	layout.chord_daggerboard = layout.span_daggerboard / aspect_ratio;
-	layout.radial_distance_daggerboard = 3 * inch;
+		layout.span_rudder = rudder_span;
+		layout.chord_rudder = layout.span_rudder / aspect_ratio;
+		layout.radial_distance_rudder = 3 * inch;
 
-	layout.span_canard = 0.75 * foot;
-	layout.chord_canard = layout.span_rudder / aspect_ratio;
-	layout.radial_distance_canard = 3 * inch;
+		layout.span_daggerboard = daggerboard_span;
+		layout.chord_daggerboard =
+			layout.span_daggerboard / aspect_ratio;
+		layout.radial_distance_daggerboard =
+			daggerboard_radial_distance;
 
-	layout.rear_hull_distance_root_rudder = 3 * inch;
-	layout.rear_hull_distance_root_sail = 1.5 * foot;
-	layout.rear_hull_distance_root_daggerboard = 1.5 * foot;
-	layout.rear_hull_distance_root_canard = layout.length_hull - 3 * inch;
+		layout.span_canard = canard_span;
+		layout.chord_canard = layout.span_rudder / aspect_ratio;
+		layout.radial_distance_canard = 3 * inch;
 
-	layout.density_sail = pla_density_average * sail_infill_fraction;
-	layout.density_daggerboard = layout.density_rudder =
-		layout.density_canard = pla_density_average *
-		rudder_daggerboard_infill_fraction;
+		layout.rear_hull_distance_root_rudder = 3 * inch;
+		layout.rear_hull_distance_root_sail = rear_distance;
+		layout.rear_hull_distance_root_daggerboard = rear_distance;
+		layout.rear_hull_distance_root_canard =
+			layout.length_hull - 3 * inch;
 
-	const std::vector<Eigen::Vector2d> foil_profile = foil_section();
-	const symmetric_foil_mat_props<T> sail_props =
-		compute_foil_mat_props(foil_profile, layout.chord_sail,
-			layout.span_sail, layout.density_sail);
-	const symmetric_foil_mat_props<T> rudder_props =
-		compute_foil_mat_props(foil_profile, layout.chord_rudder,
-			layout.span_rudder, layout.density_rudder);
-	const symmetric_foil_mat_props<T> daggerboard_props =
-		compute_foil_mat_props(foil_profile, layout.chord_daggerboard,
-			layout.span_daggerboard, layout.density_daggerboard);
-	const symmetric_foil_mat_props<T> canard_props =
-		compute_foil_mat_props(foil_profile, layout.chord_canard,
-			layout.span_canard, layout.density_canard);
+		layout.density_sail =
+			pla_density_average * sail_infill_fraction;
+		layout.density_daggerboard = layout.density_rudder =
+			layout.density_canard = pla_density_average *
+			rudder_daggerboard_infill_fraction;
+
+		layout.density_ballast = lead_density;
+		layout.diameter_ballast = diameter_ballast;
+
+		return layout;
+	};
+
+	const craft_layout<T> buoyancy_layout = gen_layout(hull_length / 2, 0);
+	const craft_mass_properties<T> imp =
+		mass_properties<T>(buoyancy_layout, 0, 0, 0);
 
 	// calculate buoyant force
 	const T draft_height = approximate_draft_to_diameter_ratio *
-		layout.outer_diameter_hull;
+		buoyancy_layout.outer_diameter_hull;
 	// 0 depth = D/2 draft
 	// pos depth = more draft
 	// neg depth = less draft
-	const T depth = draft_height - layout.outer_diameter_hull / 2;
+	const T depth = draft_height - buoyancy_layout.outer_diameter_hull / 2;
 	const T volume_draft = non_unit_cylinder_plane_clip(depth,
-		layout.outer_diameter_hull, layout.length_hull, T(M_PI_2),
+		buoyancy_layout.outer_diameter_hull,
+		buoyancy_layout.length_hull, T(M_PI_2),
 		cylinder_plane_clip_eps<T>())
 				       .volume;
 	const T buoyant_force = density_seawater_18c *
 		gravitational_acceleration *
-		(volume_draft + rudder_props.mass / layout.density_rudder +
-			daggerboard_props.mass / layout.density_daggerboard +
-			canard_props.mass / layout.density_canard);
+		(volume_draft + imp.rudder_volume + imp.daggerboard_volume +
+			imp.canard_volume);
 
-	// calculate weight
-	const T hull_mass =
-		volume_hollow_cylinder(layout.inner_diameter_hull / 2,
-			layout.outer_diameter_hull / 2, layout.length_hull) *
-		layout.density_hull_wall;
-	const T innard_mass = volume_hollow_cylinder(T(0),
-				      layout.inner_diameter_hull / 2,
-				      layout.length_hull) *
-		layout.density_hull_innards;
-	const T total_mass = hull_mass + innard_mass + sail_props.mass +
-		rudder_props.mass + daggerboard_props.mass + canard_props.mass;
-	const T weight = gravitational_acceleration * total_mass;
+	const T weight = gravitational_acceleration * imp.mass;
 
 	// weight should be less than buoyant force
 	if (weight >= buoyant_force) {
@@ -226,21 +221,39 @@ std::optional<craft_layout<T> > smart_layout(T sail_infill_fraction,
 	}
 
 	// add remaining weight with ballast
-	layout.density_ballast = lead_density;
 
 	const T ballast_weight = buoyant_force - weight;
 	// W = rho g V
 	// V = W / rho / g
 	const T ballast_volume = ballast_weight /
-		(layout.density_ballast - density_seawater_18c) /
+		(buoyancy_layout.density_ballast - density_seawater_18c) /
 		gravitational_acceleration;
 	// V = 4/3 pi r^3
 	// r = cbrt(V/(4/3 pi))
 	const T ballast_radius = std::cbrt(ballast_volume / (4.0 / 3.0) / pi);
+	const T computed_ballast_diameter = ballast_radius * 2;
 
-	layout.diameter_ballast = ballast_radius * 2;
+	// Place daggerboard and sail.
 
-	return layout;
+	auto disp_from_com = [=](T rear_distance) {
+		const craft_layout<T> test_layout =
+			gen_layout(rear_distance, computed_ballast_diameter);
+		const craft_mass_properties<T> mp =
+			mass_properties<T>(test_layout, 0, 0, 0);
+		return mp.s_C_R_C.y() - rear_distance;
+	};
+
+	std::optional<T> centered_rear_dist =
+		bisection<T>(disp_from_com, 0, hull_length, 1 * mm);
+
+	if (!centered_rear_dist.has_value()) {
+		std::cerr
+			<< "Cannot place daggerboard and sail to match COM!\n";
+		return std::nullopt;
+	}
+
+	return gen_layout(
+		centered_rear_dist.value(), computed_ballast_diameter);
 }
 
 template <class T>

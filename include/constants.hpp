@@ -32,5 +32,6 @@ constexpr double deg = M_PI / 180;
 
 constexpr double knot = 0.5144444;
 constexpr double rpm = 2 * M_PI / 60;
+constexpr double mm = 1e-3;
 
 #endif
