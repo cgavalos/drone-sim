@@ -98,7 +98,7 @@ int main(int argc, char *argv[])
 	const float sail_span = 3 * foot;
 	const float daggerboard_radial = 3 * foot;
 	const float daggerboard_span = sail_span * daggerboard_to_sail_ratio;
-	const float rudder_span = 3 * foot;
+	const float rudder_span = 4 * foot;
 	const float canard_span = 1.5 * foot;
 	const float hull_length = 5 * foot;
 	const std::optional<craft_layout<float> > other_layout =
@@ -117,13 +117,15 @@ int main(int argc, char *argv[])
 
 	sim_state<float> state =
 		default_sim_state(0.0f, other_layout.value(), foil);
+	state.attitude = Eigen::AngleAxisf(
+		std::numbers::pi / 2, Eigen::Vector3f::UnitZ());
 	state.wind_direction = 0;
 	state.wind_speed = wind_speed;
 
 	const float command_yaw_amplitude = 55 * deg;
 	state.command_yaw = command_yaw_amplitude;
 
-	state.sail_angle = -state.wind_direction;
+	state.sail_angle = -90 * deg;
 
 	// Rudder 1 0 10 Daggerboard 8 0.01 8 work for 5 m/s wind.
 	// Rudder 2 0 20 Daggerboard 16 0.01 16 work for 7.5 m/s wind.
