@@ -666,8 +666,8 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 	const T max_daggerboard_goal_angle =
 		state.foil->aoa_max_l_d(daggerboard_contribution.re) * deg;
 	const std::optional<T> daggerboard_desired_angle =
-		bisection(moment_func, -max_daggerboard_goal_angle,
-			max_daggerboard_goal_angle, T(1e-2 * deg));
+		bisection(moment_func, -max_daggerboard_goal_angle*2,
+			max_daggerboard_goal_angle*2, T(1e-2 * deg));
 	debug.daggerboard_desired_angle = daggerboard_desired_angle;
 
 	const T rpm = 2 * std::numbers::pi / 60;
@@ -711,9 +711,19 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 	aan(flat_forward);
 	const T Q = command_forward.cross(flat_forward).z();
 	assert(!std::isnan(Q));
-	const T yaw_error = std::asin(std::clamp(Q, T(-1), T(1)));
-	const T yaw_error_derivative =
-		(state.attitude * state.angular_velocity).z();
+	const T heading_error = std::asin(std::clamp(Q, T(-1), T(1)));
+
+	// Let's use angular velocity PID control rather than angle control.
+	// Five seconds for a tacking maneuver.
+	const T max_yawing_rate = 90 * deg / 5 * 2;
+	// A heading error of 5 degrees should yield the maximum yawing rate.
+	// 10 deg * scale = max_yawing_rate;
+	const T heading_speed_scale = max_yawing_rate / (10 * deg);
+	const T desired_yawing_rate = std::clamp(heading_error * heading_speed_scale, -max_yawing_rate, max_yawing_rate);
+
+	const T current_yawing_rate = -(state.attitude * state.angular_velocity).z();
+	const T yaw_error = desired_yawing_rate - current_yawing_rate;
+	const T yaw_error_derivative = 0; // Zero for now.
 
 	const T yawing_torque = state.yaw_pid.p * yaw_error +
 		state.yaw_pid.i * state.yaw_error_integrated +
@@ -738,8 +748,8 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 	const T max_rudder_goal_angle =
 		state.foil->aoa_max_l_d(rudder_contribution.re) * deg;
 	const std::optional<T> rudder_desired_angle =
-		bisection(rudder_moment_func, -max_rudder_goal_angle,
-			max_rudder_goal_angle, T(1e-2 * deg));
+		bisection(rudder_moment_func, -max_rudder_goal_angle*2,
+			max_rudder_goal_angle*2, T(1e-2 * deg));
 	debug.rudder_desired_angle = rudder_desired_angle;
 
 	const T goal_rudder_angle = std::clamp(rudder_desired_angle.value_or(0),
@@ -763,7 +773,7 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 			state.attitude.inverse() * fc.inertial_force;
 
 		// TODO: Only choose low-aoa settings, for now...
-		if (fc.aoa > 45) {
+		if (fc.aoa > 60) {
 			return T(-1000);
 		}
 

@@ -122,8 +122,8 @@ int main(int argc, char *argv[])
 	state.wind_direction = 0;
 	state.wind_speed = wind_speed;
 
-	const float command_yaw_amplitude = 55 * deg;
-	state.command_yaw = command_yaw_amplitude;
+	// const float command_yaw_amplitude = 55 * deg;
+	state.command_yaw = -90 * deg;
 
 	state.sail_angle = -90 * deg;
 
@@ -137,7 +137,7 @@ int main(int argc, char *argv[])
 
 	uint64_t step = 0;
 	const float h = 1e-3f;
-	const float t_end = 120.0f;
+	const float t_end = 20.0f;
 
 	// std::ofstream fo("checkup.csv");
 	std::ostream &fo = std::cout;
@@ -151,19 +151,19 @@ int main(int argc, char *argv[])
 	// float omega = 0.5f;
 	// // float max_yaw = 10.0f * std::numbers::pi / 180;
 	// float max_rudder_angle = 4.0f * std::numbers::pi / 180;
-	const float command_yaw_oscillation_period = 20;
+	// const float command_yaw_oscillation_period = 20;
 
 	while (step * h < t_end) {
 		const float t = step * h;
 		assert(std::abs(state.attitude.norm() - 1) < 1e-6f);
 
-		const int t_div = t / command_yaw_oscillation_period;
+		// const int t_div = t / command_yaw_oscillation_period;
 
-		if (t_div % 2 == 0) {
-			state.command_yaw = command_yaw_amplitude;
-		} else {
-			state.command_yaw = -command_yaw_amplitude;
-		}
+		// if (t_div % 2 == 0) {
+		// 	state.command_yaw = -command_yaw_amplitude;
+		// } else {
+		// 	state.command_yaw = command_yaw_amplitude;
+		// }
 
 		// float& quant = state.rudder_angle;
 		// float &quant = state.command_yaw;
