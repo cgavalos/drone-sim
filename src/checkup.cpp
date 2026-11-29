@@ -21,7 +21,7 @@ void output_state(std::ostream &o, T time, sim_state<T> const &state,
 {
 	using v3 = Eigen::Vector3<T>;
 	const v3 forward = (state.attitude * v3::UnitY()).normalized();
-	const T pitch = std::numbers::pi/2 - std::acos(forward.z());
+	const T pitch = std::numbers::pi / 2 - std::acos(forward.z());
 	const v3 world_up_in_craft =
 		(state.attitude.inverse() * v3::UnitZ()).normalized();
 	const T roll =

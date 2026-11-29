@@ -69,7 +69,9 @@ void linalg_test()
 	v3<double> y = { 0, 1, 0 };
 	v3<double> z = { 0, 0, 1 };
 
-	auto rot = q<double>::rotation(z, std::numbers::pi/2).rotation_matrix() * x;
+	auto rot =
+		q<double>::rotation(z, std::numbers::pi / 2).rotation_matrix() *
+		x;
 	// std::cout << rot.x << " " << rot.y << " " << rot.z << std::endl;
 	assert(close(rot, y));
 }
@@ -641,7 +643,8 @@ void non_unit_cylinder_plane_test()
 
 	const float total_volume = std::numbers::pi * D * D / 4 * L;
 	const auto r4 = non_unit_cylinder_plane_clip(0.0f, D, L,
-		static_cast<float>(std::numbers::pi/2), cylinder_plane_clip_eps<float>());
+		static_cast<float>(std::numbers::pi / 2),
+		cylinder_plane_clip_eps<float>());
 	assert(close(r4.volume, total_volume / 2, 1e-8f));
 }
 

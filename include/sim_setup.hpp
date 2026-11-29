@@ -68,8 +68,8 @@ std::optional<craft_layout<T> > standard_layout(T sail_infill_fraction,
 	// neg depth = less draft
 	const T depth = draft_height - layout.outer_diameter_hull / 2;
 	const T volume_draft = non_unit_cylinder_plane_clip(depth,
-		layout.outer_diameter_hull, layout.length_hull, T(std::numbers::pi/2),
-		cylinder_plane_clip_eps<T>())
+		layout.outer_diameter_hull, layout.length_hull,
+		T(std::numbers::pi / 2), cylinder_plane_clip_eps<T>())
 				       .volume;
 	const T buoyant_force = density_seawater_18c *
 		gravitational_acceleration *
@@ -200,7 +200,7 @@ std::optional<craft_layout<T> > smart_layout(T sail_infill_fraction,
 	const T depth = draft_height - buoyancy_layout.outer_diameter_hull / 2;
 	const T volume_draft = non_unit_cylinder_plane_clip(depth,
 		buoyancy_layout.outer_diameter_hull,
-		buoyancy_layout.length_hull, T(std::numbers::pi/2),
+		buoyancy_layout.length_hull, T(std::numbers::pi / 2),
 		cylinder_plane_clip_eps<T>())
 				       .volume;
 	const T buoyant_force = density_seawater_18c *

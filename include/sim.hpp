@@ -493,7 +493,7 @@ Eigen::Vector3<T> compute_pitch_yaw_roll(sim_state<T> const &state)
 {
 	using v3 = Eigen::Vector3<T>;
 	const v3 forward = (state.attitude * v3::UnitY()).normalized();
-	const T pitch = std::numbers::pi/2 - std::acos(forward.z());
+	const T pitch = std::numbers::pi / 2 - std::acos(forward.z());
 	const v3 world_up_in_craft =
 		(state.attitude.inverse() * v3::UnitZ()).normalized();
 	const T roll =
@@ -692,8 +692,8 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 
 	if (regime != STW_REGIME_NORMAL) {
 		// Pick closest beam reach.
-		T beam_reach_1 = state.wind_direction + std::numbers::pi/2;
-		T beam_reach_2 = state.wind_direction - std::numbers::pi/2;
+		T beam_reach_1 = state.wind_direction + std::numbers::pi / 2;
+		T beam_reach_2 = state.wind_direction - std::numbers::pi / 2;
 
 		if (angle_between(
 			    heading_direction(beam_reach_1), flat_forward) <
