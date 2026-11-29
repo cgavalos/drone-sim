@@ -21,7 +21,7 @@ void output_state(std::ostream &o, T time, sim_state<T> const &state,
 {
 	using v3 = Eigen::Vector3<T>;
 	const v3 forward = (state.attitude * v3::UnitY()).normalized();
-	const T pitch = M_PI_2 - std::acos(forward.z());
+	const T pitch = std::numbers::pi/2 - std::acos(forward.z());
 	const v3 world_up_in_craft =
 		(state.attitude.inverse() * v3::UnitZ()).normalized();
 	const T roll =
@@ -67,7 +67,21 @@ int main(int argc, char *argv[])
 	//
 	// using v3 = Eigen::Vector3f;
 
-	if (argc != 8) {
+	PID<float> yaw_pid;
+	PID<float> roll_pid;
+	float wind_speed = 0;
+
+	if (argc == 1) {
+		wind_speed = 7.5;
+		yaw_pid = PID<float>{ 16, 0, 0 };
+		roll_pid = PID<float>{ 16, 0.01, 16 };
+	} else if (argc == 8) {
+		wind_speed = std::stof(argv[1]);
+		yaw_pid = PID<float>{ std::stof(argv[2]), std::stof(argv[3]),
+			std::stof(argv[4]) };
+		roll_pid = PID<float>{ std::stof(argv[5]), std::stof(argv[6]),
+			std::stof(argv[7]) };
+	} else {
 		std::cerr
 			<< "Usage: " << argv[0]
 			<< " WIND_SPEED P_RUDDER I_RUDDER D_RUDDER P_DAGGERBOARD I_DAGGERBOARD D_DAGGERBOARD\n";
@@ -104,7 +118,7 @@ int main(int argc, char *argv[])
 	sim_state<float> state =
 		default_sim_state(0.0f, other_layout.value(), foil);
 	state.wind_direction = 0;
-	state.wind_speed = std::stof(argv[1]);
+	state.wind_speed = wind_speed;
 
 	const float command_yaw_amplitude = 55 * deg;
 	state.command_yaw = command_yaw_amplitude;
@@ -116,10 +130,8 @@ int main(int argc, char *argv[])
 	// Rudder 2 0 12 Daggerboard 16 0.01 16 work for 7.5 m/s wind after induced
 	// drag.
 	// Is is any coincidence that 1.5^2 == 2.25? Roughly 2?
-	state.yaw_pid = PID<float>{ std::stof(argv[2]), std::stof(argv[3]),
-		std::stof(argv[4]) };
-	state.roll_pid = PID<float>{ std::stof(argv[5]), std::stof(argv[6]),
-		std::stof(argv[7]) };
+	state.yaw_pid = yaw_pid;
+	state.roll_pid = roll_pid;
 
 	uint64_t step = 0;
 	const float h = 1e-3f;

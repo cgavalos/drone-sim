@@ -1,5 +1,7 @@
 #include "models.hpp"
 
+#include <numbers>
+
 std::vector<Eigen::Vector3f> make_cylinder(int n_panels)
 {
 	std::vector<Eigen::Vector3f> ret;
