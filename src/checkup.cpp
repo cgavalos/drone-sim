@@ -9,7 +9,9 @@
 
 void output_header(std::ostream &o)
 {
-	o << "t,x,y,z,vx,vy,vz,p,y,r,ss,cy,yei,ra,rei,da,ruddder_re,rudder_force_x,rudder_force_y,rudder_force_z\n";
+	o << "t,x,y,z,vx,vy,vz,p,y,r,ss,cy,yei,ra,rei,da,ruddder_re,"
+	     "rudder_force_x,rudder_force_y,rudder_force_z,sail_aoa,sail_re,"
+	     "daggerboard_aoa,daggerboard_re,rudder_aoa,canard_aoa,canard_re\n";
 }
 
 template <class T>
@@ -33,7 +35,9 @@ void output_state(std::ostream &o, T time, sim_state<T> const &state,
 		state.rudder_angle, state.roll_error_integrated,
 		state.daggerboard_angle, debug.rudder_re,
 		debug.rudder_force.x(), debug.rudder_force.y(),
-		debug.rudder_force.z() };
+		debug.rudder_force.z(), debug.sail_aoa, debug.sail_re,
+		debug.daggerboard_aoa, debug.daggerboard_re, debug.rudder_aoa,
+		debug.canard_aoa, debug.canard_re };
 
 	o << output[0];
 
@@ -101,6 +105,8 @@ int main(int argc, char *argv[])
 
 	// Rudder 1 0 10 Daggerboard 8 0.01 8 work for 5 m/s wind.
 	// Rudder 2 0 20 Daggerboard 16 0.01 16 work for 7.5 m/s wind.
+	// Rudder 2 0 12 Daggerboard 16 0.01 16 work for 7.5 m/s wind after induced
+	// drag.
 	// Is is any coincidence that 1.5^2 == 2.25? Roughly 2?
 	state.yaw_pid = PID<float>{ std::stof(argv[2]), std::stof(argv[3]),
 		std::stof(argv[4]) };
@@ -117,6 +123,7 @@ int main(int argc, char *argv[])
 	debug_quantities<float> debug;
 
 	output_header(fo);
+	compute_sim_deriv(0.0f, state, debug);
 	output_state(fo, 0.0f, state, debug);
 
 	// float omega = 0.5f;

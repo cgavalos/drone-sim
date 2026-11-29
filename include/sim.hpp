@@ -150,6 +150,13 @@ template <class T> struct debug_quantities {
 	enum stw_regime regime;
 	T rudder_re;
 	Eigen::Vector3<T> rudder_force;
+	T rudder_aoa;
+	T sail_aoa;
+	T sail_re;
+	T daggerboard_aoa;
+	T daggerboard_re;
+	T canard_aoa;
+	T canard_re;
 };
 
 template <class T>
@@ -1176,6 +1183,14 @@ sim_deriv<T> compute_sim_deriv(
 		(-(state.angular_velocity.cross(
 			 mp.moi * state.angular_velocity)) +
 			craft_moments); // (10.10)
+
+	debug.rudder_aoa = rudder_contribution.aoa;
+	debug.sail_aoa = sail_contribution.aoa;
+	debug.sail_re = sail_contribution.re;
+	debug.daggerboard_aoa = daggerboard_contribution.aoa;
+	debug.daggerboard_re = daggerboard_contribution.re;
+	debug.canard_aoa = canard_contribution.aoa;
+	debug.canard_re = canard_contribution.re;
 
 	sim_deriv<T> ret;
 	ret.velocity = state.velocity;
