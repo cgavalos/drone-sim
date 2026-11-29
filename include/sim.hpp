@@ -286,8 +286,8 @@ foil_contribution<T> compute_foil_contribution(
 	constexpr T deg = M_PI / 180;
 	const T aoa_foil = std::acos(-drag_dir_air_planar.y()) / deg;
 
-	const T cl_foil = foil.cl(aoa_foil, re_foil);
-	const T cd_foil = foil.cd(aoa_foil, re_foil);
+	const T cl_section_foil = foil.cl(aoa_foil, re_foil);
+	const T cd_section_foil = foil.cd(aoa_foil, re_foil);
 	const T cmc4_foil = foil.cmc4(aoa_foil, re_foil);
 
 	// How do we get lift and drag vectors?
@@ -298,6 +298,39 @@ foil_contribution<T> compute_foil_contribution(
 	const v3 lift_dir_air_planar = dd.x() >= 0 ? v3{ -dd.y(), dd.x(), 0 } :
 						     v3{ dd.y(), -dd.x(), 0 };
 	const T foil_area = chord * span;
+	const T A = span / chord; // Aspect ratio
+
+	// Let's use lifting line reduction of lift coefficient.
+	// We're trying to add physical phenomena so that they're acknowledged.
+	// This simulation is intended to assess potential for further study,
+	// not final performance.
+	// From p.137: C_L = C_l_alpha * (A / (A + 2)) * alpha
+	// Because it's using the lift slope, this probably applies to the
+	// region near zero AoA. Who cares!
+	//
+	// We'll apply the scaling factor to the whole lift curve.
+
+	// From p.137 and purported to be more accurate.
+	const T lift_reduction_factor = A / (A + 2 * (A + 4) / (A + 2));
+	const T cl_foil = cl_section_foil * lift_reduction_factor;
+
+	// Let's add induced drag. Nothing snooty...
+	// Delta is a constant for a given planform shape...
+	// p187 Aerodynamics, Aeronautics and Flight Mechanics, McCormick
+	// Why not assume elliptical lift? It's wrong anyway.
+	// const T delta = 0.000001234567;
+	// Let's do Oswald efficiency factor.
+	// That way we can just use the given value in the book.
+	const T oswald = 0.89; // From p.194 of same.
+
+	// Not sure if this is correct.
+	// Induced drag is the reason for the reduction in lift.
+	// Should this calculation use the section or the actual?
+	// Let's be kind to ourselves.
+	const T cl_for_induced_drag = cl_foil;
+
+	const T cd_foil = cd_section_foil +
+		cl_for_induced_drag * cl_for_induced_drag / (M_PI * A * oswald);
 
 	const v3 moment_dir = v3::UnitZ() * (dd.x() >= 0 ? -1 : 1);
 

@@ -71,7 +71,7 @@ int main(int argc, char *argv[])
 	naca0012<float> foil;
 
 	const float daggerboard_to_sail_ratio = 1.0f;
-	const float sail_span = 2.5 * foot;
+	const float sail_span = 3 * foot;
 	const float daggerboard_radial = 3 * foot;
 	const float daggerboard_span = sail_span * daggerboard_to_sail_ratio;
 	const float rudder_span = 3 * foot;
