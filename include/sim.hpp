@@ -762,6 +762,11 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 		const v3 craft_force =
 			state.attitude.inverse() * fc.inertial_force;
 
+		// TODO: Only choose low-aoa settings, for now...
+		if (fc.aoa > 45) {
+			return T(-1000);
+		}
+
 		switch (regime) {
 		case STW_REGIME_REVERSE:
 		case STW_REGIME_VERY_SLOW:
