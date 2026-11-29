@@ -166,7 +166,7 @@ std::optional<craft_layout<T> > smart_layout(T sail_infill_fraction,
 			daggerboard_radial_distance;
 
 		layout.span_canard = canard_span;
-		layout.chord_canard = layout.span_rudder / aspect_ratio;
+		layout.chord_canard = layout.span_canard / aspect_ratio;
 		layout.radial_distance_canard = 3 * inch;
 
 		layout.rear_hull_distance_root_rudder = 3 * inch;
