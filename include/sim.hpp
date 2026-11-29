@@ -456,7 +456,7 @@ std::optional<T> bisection(F zero_func, T low, T high, T eps)
 		} else if (mv * hv < 0) {
 			low = mid;
 		} else {
-			assert(false);
+			return std::nullopt;
 		}
 	}
 

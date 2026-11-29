@@ -9,7 +9,7 @@
             "type": "cppdbg",
             "request": "launch",
             "program": "${workspaceFolder}/test-build/checkup_dbg",
-            "args": ["5" ,"1", "0", "1", "4", "0", "4"],
+            "args": ["7.5" ,"2", "0", "12", "16", "0.01", "16"],
             "stopAtEntry": false,
             "cwd": "${fileDirname}",
             "environment": [],

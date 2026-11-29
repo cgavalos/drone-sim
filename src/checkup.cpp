@@ -97,11 +97,13 @@ int main(int argc, char *argv[])
 
 	sim_state<float> state =
 		default_sim_state(0.0f, other_layout.value(), foil);
-	state.wind_direction = M_PI / 2;
+	state.wind_direction = 0;
 	state.wind_speed = std::stof(argv[1]);
 
+	const float command_yaw_amplitude = 55 * deg;
+	state.command_yaw = command_yaw_amplitude;
+
 	state.sail_angle = -state.wind_direction;
-	state.command_yaw = 20 * deg;
 
 	// Rudder 1 0 10 Daggerboard 8 0.01 8 work for 5 m/s wind.
 	// Rudder 2 0 20 Daggerboard 16 0.01 16 work for 7.5 m/s wind.
@@ -115,7 +117,7 @@ int main(int argc, char *argv[])
 
 	uint64_t step = 0;
 	const float h = 1e-3f;
-	const float t_end = 40.0f;
+	const float t_end = 120.0f;
 
 	// std::ofstream fo("checkup.csv");
 	std::ostream &fo = std::cout;
@@ -129,10 +131,19 @@ int main(int argc, char *argv[])
 	// float omega = 0.5f;
 	// // float max_yaw = 10.0f * M_PI / 180;
 	// float max_rudder_angle = 4.0f * M_PI / 180;
+	const float command_yaw_oscillation_period = 20;
 
 	while (step * h < t_end) {
 		const float t = step * h;
 		assert(std::abs(state.attitude.norm() - 1) < 1e-6f);
+
+		const int t_div = t / command_yaw_oscillation_period;
+
+		if (t_div % 2 == 0) {
+			state.command_yaw = command_yaw_amplitude;
+		} else {
+			state.command_yaw = -command_yaw_amplitude;
+		}
 
 		// float& quant = state.rudder_angle;
 		// float &quant = state.command_yaw;
