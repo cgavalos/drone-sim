@@ -792,7 +792,7 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 
 	T best_sail_angle = state.sail_angle;
 	T best_sail_angle_score = -1000;
-	constexpr auto window_width = 2;
+	constexpr auto window_width = 5;
 	std::array<T, window_width * 2 + 1> window;
 
 	auto safe_mod = [](auto v, auto m) {
@@ -803,7 +803,7 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 		return v % m;
 	};
 
-	const T sail_angle_threshold = 45 * deg;
+	const T sail_angle_threshold = 180 * deg;
 
 	for (size_t i = 0; i < scores_by_angle.size(); i++) {
 		if (std::abs(angle_distance(scores_by_angle[i].first,
