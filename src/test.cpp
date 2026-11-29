@@ -598,19 +598,22 @@ void cylinder_plane_test()
 void non_unit_cylinder_plane_test()
 {
 	const auto r = non_unit_cylinder_plane_clip(0.0, 4.0, 36.0,
-		45.678 * M_PI / 180, cylinder_plane_clip_eps<double>());
+		45.678 * std::numbers::pi / 180,
+		cylinder_plane_clip_eps<double>());
 	assert(close(r.volume, 226.1946710584651, 1e-8));
 	assert(close(r.cov_x, -8.97087566, 1e-8));
 	assert(close(r.cov_y, -0.05688618, 1e-8));
 
 	const auto r1 = non_unit_cylinder_plane_clip(6.0, 4.0, 36.0,
-		45.678 * M_PI / 180, cylinder_plane_clip_eps<double>());
+		45.678 * std::numbers::pi / 180,
+		cylinder_plane_clip_eps<double>());
 	assert(close(r1.volume, 334.10836575249584, 1e-8));
 	assert(close(r1.cov_x, -4.68653305, 1e-8));
 	assert(close(r1.cov_y, -0.03851251, 1e-8));
 
 	const auto r2 = non_unit_cylinder_plane_clip(1.0, 4.0, 36.0,
-		89.9 * M_PI / 180, cylinder_plane_clip_eps<double>());
+		89.9 * std::numbers::pi / 180,
+		cylinder_plane_clip_eps<double>());
 	assert(close(r2.volume, 363.9400754176244, 1e-8));
 	assert(close(r2.cov_x, -0.06458706, 1e-8));
 	assert(close(r2.cov_y, -0.34262177, 1e-8));
@@ -628,7 +631,7 @@ void non_unit_cylinder_plane_test()
 
 	// for (int i = 10; i < N; i++) {
 	// 	const float frac = (float)i / (float)(N - 1);
-	// 	const float ang = (89.0f + frac) * M_PI / 180;
+	// 	const float ang = (89.0f + frac) * std::numbers::pi / 180;
 
 	// 	const auto r4 = non_unit_cylinder_plane_clip(
 	// 		0.0f, D, L, ang, cylinder_plane_clip_eps<float>());
@@ -636,7 +639,7 @@ void non_unit_cylinder_plane_test()
 	// 	std::cout << ang << "," << r4.volume << "\n";
 	// }
 
-	const float total_volume = M_PI * D * D / 4 * L;
+	const float total_volume = std::numbers::pi * D * D / 4 * L;
 	const auto r4 = non_unit_cylinder_plane_clip(0.0f, D, L,
 		static_cast<float>(M_PI_2), cylinder_plane_clip_eps<float>());
 	assert(close(r4.volume, total_volume / 2, 1e-8f));

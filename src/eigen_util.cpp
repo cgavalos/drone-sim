@@ -63,7 +63,7 @@ Eigen::Matrix4f perspective(float n, float f, float w, float h)
 Eigen::Matrix4f simple_perspective(
 	float near, float far, float vfov, float aspect_ratio)
 {
-	float tanv = std::tan(vfov * (M_PI / 180) / 2);
+	float tanv = std::tan(vfov * (std::numbers::pi / 180) / 2);
 	float h = 2 * near * tanv;
 	float w = 2 * near * aspect_ratio * tanv;
 

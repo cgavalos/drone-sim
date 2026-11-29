@@ -291,7 +291,7 @@ foil_contribution<T> compute_foil_contribution(
 	const T re_foil =
 		fluid_density * u_fluid * chord / fluid_dynamic_viscosity;
 	// dot product of negative wind with forward foil vector
-	constexpr T deg = M_PI / 180;
+	constexpr T deg = std::numbers::pi / 180;
 	const T aoa_foil = std::acos(-drag_dir_air_planar.y()) / deg;
 
 	const T cl_section_foil = foil.cl(aoa_foil, re_foil);
@@ -338,7 +338,8 @@ foil_contribution<T> compute_foil_contribution(
 	const T cl_for_induced_drag = cl_foil;
 
 	const T cd_foil = cd_section_foil +
-		cl_for_induced_drag * cl_for_induced_drag / (M_PI * A * oswald);
+		cl_for_induced_drag * cl_for_induced_drag /
+			(std::numbers::pi * A * oswald);
 
 	const v3 moment_dir = v3::UnitZ() * (dd.x() >= 0 ? -1 : 1);
 
@@ -387,7 +388,6 @@ water_state<T> compute_water_state(T time, Eigen::Vector3<T> position,
 	T wavelength, T wave_period, T gravitational_acceleration)
 {
 	using v3 = Eigen::Vector3<T>;
-	const T pi = M_PI;
 
 	const v3 water_velocity_inertial =
 		rotz(-current_direction) * -v3::UnitY() * current_speed;
@@ -398,9 +398,9 @@ water_state<T> compute_water_state(T time, Eigen::Vector3<T> position,
 	const T y = position.z();
 	const Eigen::Vector2<T> wave_position{ x, y };
 
-	const T k = 2 * pi / wavelength;
+	const T k = 2 * std::numbers::pi / wavelength;
 	const T eps = k * wave_height / 2;
-	const T omega = 2 * pi / wave_period;
+	const T omega = 2 * std::numbers::pi / wave_period;
 
 	// We're not clamping y even though we possibly should.
 	// We're taking the velocity beyond the top of the wave.
@@ -509,10 +509,10 @@ template <class T> Eigen::Vector3<T> flat(Eigen::Vector3<T> v)
 
 template <class T> T to_pos_ang(T ang)
 {
-	ang = fmod(ang, 2 * M_PI);
+	ang = fmod(ang, 2 * std::numbers::pi);
 
 	if (ang < 0) {
-		ang += 2 * M_PI;
+		ang += 2 * std::numbers::pi;
 	}
 
 	return ang;
@@ -525,10 +525,10 @@ template <class T> T angle_distance(T frm, T to)
 
 	const T sail_angle_error_direct = to - frm;
 
-	if (sail_angle_error_direct > M_PI) {
-		return 2 * M_PI - sail_angle_error_direct;
-	} else if (sail_angle_error_direct < -M_PI) {
-		return 2 * M_PI + sail_angle_error_direct;
+	if (sail_angle_error_direct > std::numbers::pi) {
+		return 2 * std::numbers::pi - sail_angle_error_direct;
+	} else if (sail_angle_error_direct < -std::numbers::pi) {
+		return 2 * std::numbers::pi + sail_angle_error_direct;
 	} else {
 		return sail_angle_error_direct;
 	}
@@ -592,7 +592,7 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 
 	using v3 = Eigen::Vector3<T>;
 	using m3 = Eigen::Matrix3<T>;
-	constexpr T deg = M_PI / 180;
+	constexpr T deg = std::numbers::pi / 180;
 
 	const v3 pyr = compute_pitch_yaw_roll(state);
 	const craft_layout<T> &L = state.layout;
@@ -670,7 +670,7 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 			max_daggerboard_goal_angle, T(1e-2 * deg));
 	debug.daggerboard_desired_angle = daggerboard_desired_angle;
 
-	const T rpm = 2 * M_PI / 60;
+	const T rpm = 2 * std::numbers::pi / 60;
 	const T max_motor_speed = 6 * rpm;
 	const T speed_scale = 10;
 	const T goal_daggerboard_angle = std::clamp(
@@ -780,8 +780,8 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 	std::vector<std::pair<T, T> > scores_by_angle;
 
 	for (auto i = 0; i < angle_increments; i++) {
-		const T angle =
-			2 * M_PI * static_cast<float>(i) / angle_increments;
+		const T angle = 2 * std::numbers::pi * static_cast<float>(i) /
+			angle_increments;
 		scores_by_angle.push_back({ angle, score(angle) });
 	}
 
@@ -847,7 +847,6 @@ sim_deriv<T> compute_sim_deriv(
 {
 	using v3 = Eigen::Vector3<T>;
 	// using m3 = Eigen::Matrix3<T>;
-	const T pi = M_PI;
 
 	// Sources of forces:
 	// Sail
@@ -998,7 +997,8 @@ sim_deriv<T> compute_sim_deriv(
 
 	// const T ballast_cd = cd_smooth_sphere_cross_flow(ballast_re);
 	const T ballast_cd = 0.04;
-	const T ballast_area = pi * L.diameter_ballast * L.diameter_ballast / 4;
+	const T ballast_area =
+		std::numbers::pi * L.diameter_ballast * L.diameter_ballast / 4;
 
 	const v3 ballast_drag = ballast_q * ballast_area * ballast_cd *
 		ballast_drag_dir_inertial;
@@ -1038,8 +1038,8 @@ sim_deriv<T> compute_sim_deriv(
 	const T off_axis_u = off_axis_rel_vel_hull_craft.norm();
 	const v3 off_axis_dir = off_axis_rel_vel_hull_craft.normalized();
 
-	const T craft_frontal_area =
-		pi * L.outer_diameter_hull * L.outer_diameter_hull / 4;
+	const T craft_frontal_area = std::numbers::pi * L.outer_diameter_hull *
+		L.outer_diameter_hull / 4;
 	// const T L_D = L.length_hull / L.outer_diameter_hull;
 	const T axial_re = along_axis_u * L.outer_diameter_hull *
 		state.density_seawater / state.dynamic_viscosity_seawater;

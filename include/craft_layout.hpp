@@ -203,8 +203,7 @@ Eigen::Matrix3<T> huygens(Eigen::Matrix3<T> I_Bk, T m, Eigen::Vector3<T> s_Bk_R)
 template <class T>
 T volume_hollow_cylinder(T inner_radius, T outer_radius, T length)
 {
-	const T pi = M_PI;
-	return pi *
+	return std::numbers::pi *
 		(outer_radius * outer_radius - inner_radius * inner_radius) *
 		length;
 }
@@ -223,7 +222,6 @@ craft_mass_properties<T> mass_properties(craft_layout<T> const &L, T sail_angle,
 {
 	using v3 = Eigen::Vector3<T>;
 	using m3 = Eigen::Matrix3<T>;
-	const T pi = M_PI;
 
 	const std::vector<Eigen::Vector2d> foil_profile = foil_section();
 
@@ -290,7 +288,7 @@ craft_mass_properties<T> mass_properties(craft_layout<T> const &L, T sail_angle,
 
 	// Ballast
 	const T br = L.diameter_ballast / 2.0;
-	const T ballast_volume = 4.0 / 3.0 * pi * br * br * br;
+	const T ballast_volume = 4.0 / 3.0 * std::numbers::pi * br * br * br;
 	const T ballast_mass = L.density_ballast * ballast_volume;
 	const T ballast_moi = moi_sphere(ballast_mass, br);
 	const m3 ballast_moi_craft =

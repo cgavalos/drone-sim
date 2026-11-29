@@ -11,8 +11,6 @@ std::optional<craft_layout<T> > standard_layout(T sail_infill_fraction,
 	T rudder_daggerboard_infill_fraction,
 	T approximate_draft_to_diameter_ratio)
 {
-	const T pi = M_PI;
-
 	craft_layout<T> layout;
 	layout.length_hull = 3 * foot;
 	layout.inner_diameter_hull = pvc_4in_schedule_40_inner_diameter;
@@ -110,7 +108,8 @@ std::optional<craft_layout<T> > standard_layout(T sail_infill_fraction,
 		gravitational_acceleration;
 	// V = 4/3 pi r^3
 	// r = cbrt(V/(4/3 pi))
-	const T ballast_radius = std::cbrt(ballast_volume / (4.0 / 3.0) / pi);
+	const T ballast_radius =
+		std::cbrt(ballast_volume / (4.0 / 3.0) / std::numbers::pi);
 
 	layout.diameter_ballast = ballast_radius * 2;
 
@@ -124,8 +123,6 @@ std::optional<craft_layout<T> > smart_layout(T sail_infill_fraction,
 	T daggerboard_radial_distance, T daggerboard_span, T rudder_span,
 	T canard_span)
 {
-	const T pi = M_PI;
-
 	// Goals:
 	// Majority of drag comes from canard and daggerboard.
 	// Therefore: Minimize deflections of canard and daggerboard.
@@ -230,7 +227,8 @@ std::optional<craft_layout<T> > smart_layout(T sail_infill_fraction,
 		gravitational_acceleration;
 	// V = 4/3 pi r^3
 	// r = cbrt(V/(4/3 pi))
-	const T ballast_radius = std::cbrt(ballast_volume / (4.0 / 3.0) / pi);
+	const T ballast_radius =
+		std::cbrt(ballast_volume / (4.0 / 3.0) / std::numbers::pi);
 	const T computed_ballast_diameter = ballast_radius * 2;
 
 	// Place daggerboard and sail.

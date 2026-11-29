@@ -5,6 +5,8 @@
 #include <algorithm>
 #include <cassert>
 
+#include "constants.hpp"
+
 template <class T> struct cylinder_plane_clip_result {
 	/// Volume of the clipped region. Ranges from 0 to pi.
 	T volume;
@@ -57,14 +59,13 @@ cylinder_plane_clip_result<T> cylinder_plane_clip(T h1, T h2, T eps)
 	}
 
 	assert(good);
-	constexpr T pi = M_PI;
 	const T d = h2 - h1;
 	const T Q1 = std::sqrt(std::max(1 - (h2 - 1) * (h2 - 1), T(0)));
 	const T Q4 = std::asin(std::clamp(h2 - 1, T(-1), T(1)));
 
 	if (d < eps) {
 		cylinder_plane_clip_result<T> ret;
-		ret.volume = (h2 - 1) * Q1 + Q4 + pi / 2;
+		ret.volume = (h2 - 1) * Q1 + Q4 + std::numbers::pi / 2;
 		ret.cov_x = 0.5;
 		ret.cov_y = 1 - safe_div(2 * Q1 * Q1 * Q1 / 3, ret.volume);
 		return ret;
@@ -77,7 +78,7 @@ cylinder_plane_clip_result<T> cylinder_plane_clip(T h1, T h2, T eps)
 	const T v_d_nonzero = ((d * d / 3 + 2 * h_0 * d / 3 - 2 * d / 3 +
 				       h_0 * h_0 / 3 - 2 * h_0 / 3 + 1) *
 					      Q1 +
-				      d * pi / 2 +
+				      d * std::numbers::pi / 2 +
 				      (-(Q5 * Q5 * Q5 * Q5 * Q5) / 3 +
 					      2 * Q5 * Q5 * Q5 / 3 - Q5) *
 					      Q2 +
@@ -86,7 +87,7 @@ cylinder_plane_clip_result<T> cylinder_plane_clip(T h1, T h2, T eps)
 
 	const T com_x_unscaled =
 		(6 * d * d * d * Q1 + 10 * d * d * h_0 * Q1 - 10 * d * d * Q1 +
-			12 * d * d * Q4 + 6 * pi * d * d +
+			12 * d * d * Q4 + 6 * std::numbers::pi * d * d +
 			2 * d * h_0 * h_0 * Q1 - 4 * d * h_0 * Q1 + 5 * d * Q1 +
 			2 * Q5 * Q5 * Q5 * Q5 * Q5 * Q5 * Q5 * Q2 -
 			6 * Q5 * Q5 * Q5 * Q5 * Q5 * Q2 +
@@ -130,22 +131,21 @@ template <class T>
 cylinder_plane_clip_result<T> non_unit_cylinder_plane_clip(
 	T depth, T diameter, T length, T off_vertical_angle, T eps)
 {
-	constexpr T pi = M_PI;
-
 	const T D = diameter;
 	const T L = length;
 	const T h = depth;
-	const T theta = std::clamp(off_vertical_angle, T(pi / 180), pi / 2);
+	const T theta = std::clamp(off_vertical_angle,
+		T(std::numbers::pi / 180), T(std::numbers::pi / 2));
 
-	if (std::abs(theta - pi / 2) < 1e-3) {
+	if (std::abs(theta - std::numbers::pi / 2) < 1e-3) {
 		// It's flat
 		const T real_h = D / 2 + depth;
 		const T h = std::clamp(real_h / D * 2, T(0), T(2));
 		const cylinder_plane_clip_result<T> unit_result =
 			cylinder_plane_clip(h, h, eps);
 
-		const T V_mixed =
-			(unit_result.volume / pi) * pi * D * D / 4 * L;
+		const T V_mixed = (unit_result.volume / std::numbers::pi) *
+			std::numbers::pi * D * D / 4 * L;
 		const T mid_y_pos_com = (unit_result.cov_y - 1) * D / 2;
 		cylinder_plane_clip_result<T> ret;
 		ret.volume = V_mixed;
@@ -181,11 +181,12 @@ cylinder_plane_clip_result<T> non_unit_cylinder_plane_clip(
 	const T l_com =
 		rb_mixed_len + unit_result.cov_x * (rb_len - rb_mixed_len);
 	const T mid_y_pos_com = (unit_result.cov_y - 1) * D / 2;
-	const T V_mixed = (unit_result.volume / pi) * pi * (D / 2) * (D / 2) *
-		(rb_mixed_len - rb_len);
+	const T V_mixed = (unit_result.volume / std::numbers::pi) *
+		std::numbers::pi * (D / 2) * (D / 2) * (rb_mixed_len - rb_len);
 
 	const T l_subm_com = (-L / 2 + rb_len) / 2;
-	const T subm_V = pi * (D / 2) * (D / 2) * (rb_len - (-L / 2));
+	const T subm_V =
+		std::numbers::pi * (D / 2) * (D / 2) * (rb_len - (-L / 2));
 
 	cylinder_plane_clip_result<T> ret;
 	ret.volume = subm_V + V_mixed;

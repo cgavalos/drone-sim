@@ -213,8 +213,8 @@ void demonstrate_spinning_top()
 {
 	auto foot = 0.3048;
 	auto inch = foot / 12;
-	auto deg = M_PI / 180;
-	auto rpm = 60 / 2 / M_PI;
+	auto deg = std::numbers::pi / 180;
+	auto rpm = 60 / 2 / std::numbers::pi;
 	rk4_result<double, spinning_top_state<double> > state = { 0.0,
 		{ q<double>::rotation(v3<double>{ 0, 1, 0 }, 5 * deg),
 			v3<double>{ 0, 0, 60 * rpm }, 0.02, 0.5 * inch,

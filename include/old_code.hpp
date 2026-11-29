@@ -63,8 +63,8 @@ void gen_hull_body_points(
 	T L = layout.length_hull;
 	T D = layout.outer_diameter_hull;
 
-	T side_area = M_PI * D * L;
-	T circle_area = M_PI * D * D / 4;
+	T side_area = std::numbers::pi * D * L;
+	T circle_area = std::numbers::pi * D * D / 4;
 
 	int decimate = 2;
 
@@ -115,7 +115,7 @@ void gen_hull_body_points(
 
 	for (int t = 0; t < div_side_ang; t++) {
 		for (int l = 0; l < div_side_length; l++) {
-			T theta = 2 * M_PI * t / div_side_ang;
+			T theta = 2 * std::numbers::pi * t / div_side_ang;
 			T x = std::sin(theta) * D / 2;
 			T z = std::cos(theta) * D / 2;
 			T dl = L / div_side_length;

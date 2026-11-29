@@ -4,7 +4,7 @@ std::vector<Eigen::Vector3f> make_cylinder(int n_panels)
 {
 	std::vector<Eigen::Vector3f> ret;
 
-	float inc = 2 * M_PI / n_panels;
+	float inc = 2 * std::numbers::pi / n_panels;
 
 	for (int i = 0; i < n_panels; i++) {
 		float start = i * inc;
@@ -248,7 +248,7 @@ std::vector<vertex_data> make_normal_cylinder(
 		});
 	};
 
-	float inc = 2 * M_PI / n_panels;
+	float inc = 2 * std::numbers::pi / n_panels;
 	float R = D / 2;
 
 	for (int i = 0; i < n_panels; i++) {

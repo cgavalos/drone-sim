@@ -194,7 +194,7 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 	state->state = default_sim_state<float>(
 		state->sim_time, layout.value(), state->foil);
 
-	state->state.wind_direction = M_PI / 2;
+	state->state.wind_direction = std::numbers::pi / 2;
 	state->state.wind_speed = 10.0f;
 
 	state->state.sail_angle = -state->state.wind_direction;
@@ -407,7 +407,6 @@ bool glRender(app_state *as)
 {
 	using v3 = Eigen::Vector3f;
 	using m4 = Eigen::Matrix4f;
-	const float pi = M_PI;
 
 	sim_state<float> &state = as->state;
 
@@ -533,9 +532,9 @@ bool glRender(app_state *as)
 	};
 
 	auto draw_water = [=](m4 m, GLint o, GLsizei ni) {
-		const float k = 2 * pi / state.wavelength;
+		const float k = 2 * std::numbers::pi / state.wavelength;
 		const float eps = k * state.wave_height / 2;
-		const float omega = 2 * pi / state.wave_period;
+		const float omega = 2 * std::numbers::pi / state.wave_period;
 
 		auto locw = glGetUniformLocation(as->program, "is_water");
 		glUniform1i(locw, 1);

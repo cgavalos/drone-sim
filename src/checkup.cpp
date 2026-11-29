@@ -11,7 +11,8 @@ void output_header(std::ostream &o)
 {
 	o << "t,x,y,z,vx,vy,vz,p,y,r,ss,cy,yei,ra,rei,da,ruddder_re,"
 	     "rudder_force_x,rudder_force_y,rudder_force_z,sail_aoa,sail_re,"
-	     "daggerboard_aoa,daggerboard_re,rudder_aoa,canard_aoa,canard_re\n";
+	     "daggerboard_aoa,daggerboard_re,rudder_aoa,canard_aoa,canard_re,"
+	     "effective_command_yaw\n";
 }
 
 template <class T>
@@ -37,7 +38,8 @@ void output_state(std::ostream &o, T time, sim_state<T> const &state,
 		debug.rudder_force.x(), debug.rudder_force.y(),
 		debug.rudder_force.z(), debug.sail_aoa, debug.sail_re,
 		debug.daggerboard_aoa, debug.daggerboard_re, debug.rudder_aoa,
-		debug.canard_aoa, debug.canard_re };
+		debug.canard_aoa, debug.canard_re,
+		debug.effective_command_yaw };
 
 	o << output[0];
 
@@ -133,8 +135,8 @@ int main(int argc, char *argv[])
 	output_state(fo, 0.0f, state, debug);
 
 	// float omega = 0.5f;
-	// // float max_yaw = 10.0f * M_PI / 180;
-	// float max_rudder_angle = 4.0f * M_PI / 180;
+	// // float max_yaw = 10.0f * std::numbers::pi / 180;
+	// float max_rudder_angle = 4.0f * std::numbers::pi / 180;
 	const float command_yaw_oscillation_period = 20;
 
 	while (step * h < t_end) {

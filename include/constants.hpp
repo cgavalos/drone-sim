@@ -1,6 +1,8 @@
 #ifndef CONSTANTS_HPP__
 #define CONSTANTS_HPP__
 
+#include <numbers>
+
 constexpr double kg_L = 1000.0;
 constexpr double g_cm3 = 100.0 * 100.0 * 100.0 / 1000.0;
 constexpr double seawater_density = 1.025 * kg_L;
@@ -28,10 +30,10 @@ constexpr double high_sea_period = 9;
 constexpr double average_sea_period = (low_sea_period + high_sea_period) / 2;
 constexpr double lb = 0.4535924;
 
-constexpr double deg = M_PI / 180;
+constexpr double deg = std::numbers::pi / 180;
 
 constexpr double knot = 0.5144444;
-constexpr double rpm = 2 * M_PI / 60;
+constexpr double rpm = 2 * std::numbers::pi / 60;
 constexpr double mm = 1e-3;
 
 #endif
