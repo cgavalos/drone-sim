@@ -42,7 +42,11 @@ void output_state(std::ostream &o, T time, sim_state<T> const &state,
 	o << output[0];
 
 	for (size_t i = 1; i < output.size(); i++) {
-		assert(!std::isnan(output[i]));
+		if (std::isnan(output[i])) {
+			std::cerr << "Output " << i << "is nan?\n";
+			exit(EXIT_FAILURE);
+		}
+
 		o << "," << output[i];
 	}
 

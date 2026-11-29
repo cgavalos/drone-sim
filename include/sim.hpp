@@ -210,6 +210,7 @@ sim_state<T> sim_state<T>::operator+(sim_deriv<T> const &deriv) const
 	ret.sail_angle = sail_angle + deriv.sail_angular_velocity;
 	ret.roll_error_integrated = roll_error_integrated + deriv.roll_error;
 	ret.yaw_error_integrated = yaw_error_integrated + deriv.yaw_error;
+	assert(!std::isnan(deriv.yaw_error));
 	return ret;
 }
 
@@ -657,6 +658,7 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 			s_daggerboard_cof_craft, state.density_seawater,
 			state.dynamic_viscosity_seawater, L.chord_daggerboard,
 			L.span_daggerboard, *state.foil);
+		aan(fc.body_moment);
 
 		return fc.body_moment.y() - desired_torque_from_daggerboard;
 	};
@@ -705,7 +707,11 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 
 	debug.effective_command_yaw = effective_command_yaw;
 	const v3 command_forward = heading_direction(effective_command_yaw);
-	const T yaw_error = std::asin(command_forward.cross(flat_forward).z());
+	aan(command_forward);
+	aan(flat_forward);
+	const T Q = command_forward.cross(flat_forward).z();
+	assert(!std::isnan(Q));
+	const T yaw_error = std::asin(std::clamp(Q, T(-1), T(1)));
 	const T yaw_error_derivative =
 		(state.attitude * state.angular_velocity).z();
 
@@ -724,6 +730,7 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 			s_rudder_cof_craft, state.density_seawater,
 			state.dynamic_viscosity_seawater, L.chord_rudder,
 			L.span_rudder, *state.foil);
+		aan(fc.body_moment);
 
 		return fc.body_moment.z() - desired_torque_from_rudder;
 	};
