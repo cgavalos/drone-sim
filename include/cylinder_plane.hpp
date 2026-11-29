@@ -3,6 +3,7 @@
 
 #include <cmath>
 #include <algorithm>
+#include <cassert>
 
 template <class T> struct cylinder_plane_clip_result {
 	/// Volume of the clipped region. Ranges from 0 to pi.

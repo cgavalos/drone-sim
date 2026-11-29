@@ -767,6 +767,7 @@ control_response<T> compute_control_response(sim_state<T> const &state,
 		}
 
 		PROGRAMMER_ERROR;
+		return T(404);
 	};
 
 	std::vector<std::pair<T, T> > scores_by_angle;

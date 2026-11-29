@@ -64,6 +64,7 @@ template <class T> T cd_smooth_cylinder_cross_flow(T re)
 	}
 
 	PROGRAMMER_ERROR;
+	return T(404);
 }
 
 template <class T> T cd_smooth_sphere_cross_flow(T re)
