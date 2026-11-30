@@ -180,11 +180,10 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 	const float daggerboard_radial = 3 * foot;
 	const float daggerboard_span = sail_span * daggerboard_to_sail_ratio;
 	const float rudder_span = 2 * foot;
-	const float canard_span = 1.5 * foot;
 	const float hull_length = 5 * foot;
 	const std::optional<craft_layout<float> > layout = smart_layout<float>(
 		0.25f, 0.55f, 0.5f, hull_length, sail_span, daggerboard_radial,
-		daggerboard_span, rudder_span, canard_span);
+		daggerboard_span, rudder_span);
 
 	if (!layout.has_value()) {
 		std::cerr << "Failed to create smart layout!\n";
@@ -195,9 +194,9 @@ SDL_AppResult SDL_AppInit(void **appstate, int argc, char **argv)
 		state->sim_time, layout.value(), state->foil);
 
 	state->state.wind_direction = std::numbers::pi / 2;
-	state->state.wind_speed = 10.0f;
+	state->state.wind_speed = 5.0f;
 
-	state->state.sail_angle = -state->state.wind_direction;
+	// state->state.sail_angle = -state->state.wind_direction;
 	state->state.command_yaw = 20 * deg;
 
 	state->state.roll_pid = { 10, 0.5, 12 };
@@ -433,7 +432,7 @@ bool glRender(app_state *as)
 		const rk4_result<float, sim_state<float> > res =
 			rk4_step(deriv, as->sim_time, state, as->h);
 		as->sim_time = res.t;
-		as->state = res.y;
+		// as->state = res.y;
 	}
 
 	const auto vtw = velocity_through_water_craft(as->state, as->sim_time);
@@ -503,7 +502,7 @@ bool glRender(app_state *as)
 	// const float dist = 2;
 	const v3 camera_position =
 		// v3{10, 0, 10};
-		state.position + v3{ 1, -1, 1 }.normalized() * 2.0f;
+		state.position + v3{ 2, -0.1, 0.1 }.normalized() * 2.0f;
 
 	const auto aspect_ratio = static_cast<float>(w) / h;
 

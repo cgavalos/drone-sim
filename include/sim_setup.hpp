@@ -120,8 +120,7 @@ template <class T>
 std::optional<craft_layout<T> > smart_layout(T sail_infill_fraction,
 	T rudder_daggerboard_infill_fraction,
 	T approximate_draft_to_diameter_ratio, T hull_length, T sail_span,
-	T daggerboard_radial_distance, T daggerboard_span, T rudder_span,
-	T canard_span)
+	T daggerboard_radial_distance, T daggerboard_span, T rudder_span)
 {
 	// Goals:
 	// Majority of drag comes from canard and daggerboard.
@@ -165,15 +164,14 @@ std::optional<craft_layout<T> > smart_layout(T sail_infill_fraction,
 		layout.radial_distance_daggerboard =
 			daggerboard_radial_distance;
 
-		layout.span_canard = canard_span;
-		layout.chord_canard = layout.span_canard / aspect_ratio;
+		layout.span_canard = daggerboard_radial_distance - 6 * inch;
+		layout.chord_canard = layout.chord_daggerboard;
 		layout.radial_distance_canard = 3 * inch;
 
 		layout.rear_hull_distance_root_rudder = 3 * inch;
 		layout.rear_hull_distance_root_sail = rear_distance;
 		layout.rear_hull_distance_root_daggerboard = rear_distance;
-		layout.rear_hull_distance_root_canard =
-			layout.length_hull - 3 * inch;
+		layout.rear_hull_distance_root_canard = rear_distance;
 
 		layout.density_sail =
 			pla_density_average * sail_infill_fraction;

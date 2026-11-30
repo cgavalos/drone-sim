@@ -95,16 +95,14 @@ int main(int argc, char *argv[])
 	naca0012<float> foil;
 
 	const float daggerboard_to_sail_ratio = 1.0f;
-	const float sail_span = 3 * foot;
+	const float sail_span = 2.5 * foot;
 	const float daggerboard_radial = 3 * foot;
 	const float daggerboard_span = sail_span * daggerboard_to_sail_ratio;
-	const float rudder_span = 4 * foot;
-	const float canard_span = 1.5 * foot;
+	const float rudder_span = 2 * foot;
 	const float hull_length = 5 * foot;
-	const std::optional<craft_layout<float> > other_layout =
-		smart_layout<float>(0.25f, 0.55f, 0.5f, hull_length, sail_span,
-			daggerboard_radial, daggerboard_span, rudder_span,
-			canard_span);
+	const std::optional<craft_layout<float> > other_layout = smart_layout<float>(
+		0.25f, 0.55f, 0.5f, hull_length, sail_span, daggerboard_radial,
+		daggerboard_span, rudder_span);
 
 	if (!other_layout.has_value()) {
 		std::cerr << "Failed to generate \"smart\" layout!\n";
